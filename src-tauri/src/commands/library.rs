@@ -126,3 +126,13 @@ pub fn save_image_base64(path: String, data: String) -> Result<OkResp, String> {
     std::fs::write(trimmed, bytes).map_err(|e| format!("保存图片失败：{e}"))?;
     Ok(OkResp { ok: true })
 }
+
+#[tauri::command]
+pub fn save_html_file(path: String, content: String) -> Result<OkResp, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("保存路径不能为空".into());
+    }
+    std::fs::write(trimmed, content.as_bytes()).map_err(|e| format!("保存 HTML 失败：{e}"))?;
+    Ok(OkResp { ok: true })
+}

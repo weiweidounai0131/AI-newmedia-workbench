@@ -308,6 +308,15 @@ export const api = {
     tauriInvoke<{ out?: string; model?: string; error?: string }>('creative_generate', { req: body }),
   creativeOptimize: (body: { content: string; hint: string }) =>
     tauriInvoke<{ out?: string; model?: string; error?: string }>('creative_optimize', { req: body }),
+  paibanFormat: (body: {
+    content: string;
+    title?: string;
+    mode?: 'preserve' | 'polish';
+    themeName?: string;
+    themeDesc?: string;
+    instruction?: string;
+    images?: { id: string; name: string; caption?: string }[];
+  }) => tauriInvoke<{ out?: string; model?: string; error?: string }>('paiban_format', { req: body }),
   chutu: (body: any) => {
     const rawRefs = Array.isArray(body?.refImgs)
       ? body.refImgs
@@ -444,6 +453,29 @@ export const api = {
     });
     if (!filePath) return null;
     await tauriInvoke('save_image_base64', { path: filePath, data: b64OrDataUrl });
+    return filePath;
+  },
+
+  /** 系统原生「另存为」导出独立公众号排版 HTML */
+  saveHtmlFile: async (defaultName: string, htmlContent: string): Promise<string | null> => {
+    const cleanName = /\.html?$/i.test(defaultName) ? defaultName : `${defaultName}.html`;
+    if (!isTauriRuntime()) {
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = cleanName;
+      a.click();
+      URL.revokeObjectURL(url);
+      return cleanName;
+    }
+    const filePath = await save({
+      title: '导出公众号排版 HTML',
+      defaultPath: cleanName,
+      filters: [{ name: 'HTML 网页', extensions: ['html'] }],
+    });
+    if (!filePath) return null;
+    await tauriInvoke('save_html_file', { path: filePath, content: htmlContent });
     return filePath;
   },
 

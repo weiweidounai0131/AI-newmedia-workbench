@@ -363,3 +363,144 @@ pub async fn chutu_generate(req: ChutuReq) -> Result<ImageResult, String> {
 pub async fn chutu_providers() -> ChutuProvidersStatus {
     ai_proxy::chutu_providers_status().await
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaibanImageItem {
+    pub id: String,
+    pub name: String,
+    pub caption: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaibanFormatReq {
+    pub content: String,
+    pub title: Option<String>,
+    /// "preserve"（默认，保真排版，不篡改原意） | "polish"（轻润色排版，优化标题与节奏）
+    pub mode: Option<String>,
+    pub theme_name: Option<String>,
+    pub theme_desc: Option<String>,
+    pub instruction: Option<String>,
+    #[serde(default)]
+    pub images: Vec<PaibanImageItem>,
+}
+
+#[tauri::command]
+pub async fn paiban_format(app: AppHandle, req: PaibanFormatReq) -> Result<TextOutResp, String> {
+    if req.content.trim().is_empty() {
+        return Err("待排版正文不能为空".into());
+    }
+    let is_polish = req.mode.as_deref() == Some("polish");
+    let mode_rule = if is_polish {
+        "【排版模式：轻润色排版】在完整保留核心事实与观点的前提下，可适度优化段落节奏、提炼更有吸引力的小标题与金句，让微信公众号阅读体验更顺滑。"
+    } else {
+        "【排版模式：原稿保真排版】严格保留原文事实、核心观点与主要表述，不随意编造新案例或删减关键信息，重点通过结构分段、小标题、语义容器与插图位置优化视觉呼吸感。"
+    };
+
+    let system = [
+        "你是资深微信公众号视觉排版编辑，精通中文移动端阅读节奏与微信兼容 Markdown 语义容器排版规范。",
+        mode_rule,
+        "",
+        "【核心排版规则】",
+        "1. 输出标准 Markdown，直接输出最终排版正文，不要包含任何前言解释、代码块外壳（严禁把整篇文章包在 ```markdown 里）。",
+        "2. 标题层级：如果正文没有主标题，第一行补一个 `# 标题`；正文拆分为清晰的 `##` 二级小标题（建议 2~5 个）与必要的 `###` 三级小标题。",
+        "3. 移动端呼吸感：单段不超过 3~4 句，长段合理拆段；关键短语用 `**加粗**` 提亮（中文标点放加粗外部，例如 `**关键结论**，`）。",
+        "4. 克制使用以下微信兼容语义容器（全文选择最契合的 2~4 处，切忌堆砌炫技）：",
+        "   - 核心观点/重点提示：使用 Callout：",
+        "     > [!important] 标题",
+        "     > 内容",
+        "     （支持 `[!important]`、`[!tip]`、`[!warning]`、`[!note]`）",
+        "   - 金句引用卡片：",
+        "     :::quote[署名或来源]",
+        "     金句内容",
+        "     :::",
+        "   - 核心数据横排卡（文章含 2~3 个明确数字/指标时适用）：",
+        "     :::stat",
+        "     99% | 安装包瘦身幅度",
+        "     6.5MB | 原生客户端体积",
+        "     :::",
+        "   - 步骤/方法论卡片：",
+        "     :::steps[步骤标题]",
+        "     第一步 | 具体动作说明",
+        "     第二步 | 具体动作说明",
+        "     :::",
+        "   - 对话访谈气泡（仅在文章确含对话时使用）：",
+        "     :::dialogue[对话主题]",
+        "     提问者: 内容",
+        "     受访者: 内容",
+        "     :::",
+        "   - 文末总结/互动寄语（可选）：",
+        "     :::byline[写在最后]",
+        "     总结或引导读者评论互动的话",
+        "     :::",
+        "5. 【图片素材编排铁律】如果用户提供了已勾选的图片素材清单，必须把清单中的**每一张**图片都插入到文章最契合语境的段落之后，严格使用 `![一句简洁贴合语境的图注](asset://图片ID)` 语法（`asset://` 后面的 ID 必须与清单逐字符一致），严禁遗漏，也严禁编造清单之外的图片链接。",
+    ]
+    .join("\n");
+
+    let mut user_parts = Vec::new();
+    if let Some(title) = req.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        user_parts.push(format!("文章参考标题：{title}"));
+    }
+    if let Some(theme_name) = req.theme_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let desc = req.theme_desc.as_deref().unwrap_or("").trim();
+        if desc.is_empty() {
+            user_parts.push(format!("目标视觉主题：{theme_name}"));
+        } else {
+            user_parts.push(format!("目标视觉主题：{theme_name}（{desc}）"));
+        }
+    }
+    if !req.images.is_empty() {
+        let mut lines = vec!["已勾选待插入的图片素材清单（必须全部编排进正文对应位置）：".to_string()];
+        for (idx, img) in req.images.iter().enumerate() {
+            let cap = img
+                .caption
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("，图片说明：{s}"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "{}. 占位地址：`asset://{}` ｜ 素材名：{}{} ",
+                idx + 1,
+                img.id.trim(),
+                img.name.trim(),
+                cap
+            ));
+        }
+        user_parts.push(lines.join("\n"));
+    } else {
+        user_parts.push("图片素材清单：无（本次无需插入图片占位符）。".to_string());
+    }
+    if let Some(inst) = req
+        .instruction
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        user_parts.push(format!("额外排版要求：{inst}"));
+    }
+    user_parts.push(format!("待排版原文如下：\n{}", req.content.trim()));
+
+    let user = user_parts.join("\n\n");
+    let r = ai_proxy::generate_text_stream(&app, "paiban-out", Some(&system), &user, None).await?;
+    // 兜底剥离个别模型误加的最外层 ```markdown 围栏
+    let trimmed = r.text.trim();
+    let cleaned = if trimmed.starts_with("```") && trimmed.ends_with("```") {
+        let mut lines_iter = trimmed.lines();
+        let _first = lines_iter.next();
+        let collected: Vec<&str> = lines_iter.collect();
+        if collected.last().map(|l| l.trim() == "```").unwrap_or(false) {
+            collected[..collected.len().saturating_sub(1)].join("\n").trim().to_string()
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        trimmed.to_string()
+    };
+
+    Ok(TextOutResp {
+        out: cleaned,
+        model: r.model,
+    })
+}

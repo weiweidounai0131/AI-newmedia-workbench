@@ -76,8 +76,22 @@ export interface SettingsSummary {
   providers: ProviderSummary[];
 }
 
-export type LibKind = 'x' | 'w' | 'i';
+export type LibKind = 'x' | 'w' | 'i' | 'h';
 export type SucaiTab = 'overview' | '选题' | '创意' | '洗稿' | '图片';
+
+export interface ChutuHistoryItem {
+  id: string;
+  name: string;
+  prompt: string;
+  dataUrl: string;
+  createdAt: number;
+}
+
+export interface PaibanUploadedAsset {
+  id: string;
+  name: string;
+  dataUrl: string;
+}
 export interface LibFile {
   folder: '选题' | '创意' | '洗稿' | '图片';
   name: string;
@@ -219,6 +233,25 @@ export interface AppState {
     lastProvider: 'codex' | 'api' | null;
     /** 页面内持久错误提示；由用户主动关闭或下一次生成时清除。 */
     error: string;
+    history: ChutuHistoryItem[];
+  };
+  paiban: {
+    title: string;
+    sourceText: string;
+    sourceLabel: string;
+    formattedMd: string;
+    mode: 'preserve' | 'polish';
+    instruction: string;
+    themeId: string;
+    fontSize: 15 | 16 | 17;
+    fontFamily: 'default' | 'serif' | 'kaiti' | 'rounded';
+    darkPreview: boolean;
+    previewDevice: 'mobile' | 'desktop';
+    selectedAssetIds: string[];
+    assetCaptions: Record<string, string>;
+    uploadedAssets: PaibanUploadedAsset[];
+    generating: boolean;
+    model: string;
   };
   xuanti: {
     tab: 'hot' | 'search' | 'topics';
@@ -415,6 +448,25 @@ const initialState: AppState = {
     generating: false,
     lastProvider: null,
     error: '',
+    history: [],
+  },
+  paiban: {
+    title: '',
+    sourceText: '',
+    sourceLabel: '',
+    formattedMd: '',
+    mode: 'preserve',
+    instruction: '',
+    themeId: 'bytedance',
+    fontSize: 16,
+    fontFamily: 'default',
+    darkPreview: false,
+    previewDevice: 'mobile',
+    selectedAssetIds: [],
+    assetCaptions: {},
+    uploadedAssets: [],
+    generating: false,
+    model: '',
   },
   xuanti: {
     tab: 'hot',
@@ -536,6 +588,53 @@ export function setTishici(patch: Partial<AppState['tishici']>): void {
 
 export function setChutu(patch: Partial<AppState['chutu']>): void {
   setState({ chutu: { ...state.chutu, ...patch } });
+}
+
+export function addChutuHistory(item: Omit<ChutuHistoryItem, 'id' | 'createdAt'>): string {
+  const id = `chutu-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const next: ChutuHistoryItem = { ...item, id, createdAt: Date.now() };
+  const history = [next, ...state.chutu.history].slice(0, 12);
+  setChutu({ history });
+  return id;
+}
+
+export function setPaiban(patch: Partial<AppState['paiban']>): void {
+  setState({ paiban: { ...state.paiban, ...patch } });
+}
+
+/** 从洗稿 / 创意 / 素材库一键带入新媒体排版模块并跳转 */
+export function importToPaiban(payload: { title?: string; content: string; sourceLabel?: string; autoJump?: boolean }): void {
+  const clean = (payload.content || '').trim();
+  const title =
+    (payload.title || '').trim() ||
+    clean
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^#+\s*/, '').trim())
+      .find(Boolean)
+      ?.slice(0, 40) ||
+    '未命名文章';
+  setPaiban({
+    title,
+    sourceText: clean,
+    sourceLabel: payload.sourceLabel || '已导入稿件',
+    formattedMd: clean,
+  });
+  if (payload.autoJump !== false) {
+    setView('paiban');
+  }
+}
+
+export async function exportHtmlToLib(name: string, htmlContent: string): Promise<void> {
+  const fn = name.trim().replace(/\.html?$/i, '') + '.html';
+  try {
+    const r = await api.exportLib({ folder: '洗稿', name: fn, kind: 'h', content: htmlContent });
+    if (r.error) throw new Error(r.error);
+    setLib(r.files);
+  } catch (error) {
+    requestLibrarySetup();
+    throw error;
+  }
+  updateWorkflow('ruku', true);
 }
 
 export function setXuanti(patch: Partial<AppState['xuanti']>): void {

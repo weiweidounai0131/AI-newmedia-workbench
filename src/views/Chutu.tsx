@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button, Textarea, Chip, Input } from '@heroui/react';
-import { useApp, setChutu, setView, exportImageToLib } from '../store/appStore';
+import { useApp, setChutu, setView, exportImageToLib, addChutuHistory, setPaiban, getState } from '../store/appStore';
 import { api } from '../api/client';
 import { Icon } from '../icons';
 import { AiStreamBox } from '../motion';
@@ -15,7 +15,7 @@ export default function Chutu() {
   const toast = useToastMsg();
   const [optimizeHint, setOptimizeHint] = useState('');
   const [usedProvider, setUsedProvider] = useState<'api' | 'codex' | null>(null);
-  const [imageProviderLabel, setImageProviderLabel] = useState('AIHubMix');
+  const [imageProviderLabel, setImageProviderLabel] = useState('SudoCode');
   const [imageModel, setImageModel] = useState('gpt-image-2');
   const [imageConfigured, setImageConfigured] = useState(false);
 
@@ -25,7 +25,7 @@ export default function Chutu() {
       const image = summary.caps.find((cap) => cap.cap === 'image');
       if (!image) return;
       const isCodex = image.provider === 'codex-cli';
-      setImageProviderLabel(image.providerLabel || (isCodex ? 'Codex CLI' : 'AIHubMix'));
+      setImageProviderLabel(image.providerLabel || (isCodex ? 'Codex CLI' : 'SudoCode'));
       const activeCfg = image.configurations.find((c) => c.active);
       setImageModel(activeCfg?.modelLabel || image.model || 'gpt-image-2');
       setImageConfigured(Boolean(image.configured));
@@ -76,6 +76,12 @@ export default function Chutu() {
       const img = r.images?.[0]?.b64;
       if (!img) throw new Error('上游未返回图片');
       setChutu({ b64: img, done: true, lastProvider: r.provider || chutu.provider, error: '' });
+      const baseName = (chutu.refImgName || prompt.slice(0, 14) || 'AI配图').replace(/\.\w+$/, '');
+      addChutuHistory({
+        name: `${baseName}.png`,
+        prompt,
+        dataUrl: `data:image/png;base64,${img}`,
+      });
       setUsedProvider(r.provider || chutu.provider);
       toast(chutu.provider === 'codex' ? 'Codex 订阅出图完成' : 'API 出图完成', 'success');
     } catch (e: any) {
@@ -228,6 +234,24 @@ export default function Chutu() {
             </Button>
             <Button size="sm" variant="bordered" className="topic-outline-button" isDisabled={!chutu.done || chutu.generating} onPress={exportLib}>
               <Icon name="archive" className="ic" size={14} /> 导出
+            </Button>
+            <Button
+              size="sm"
+              color="primary"
+              isDisabled={!chutu.done || chutu.generating || !chutu.b64}
+              onPress={() => {
+                const latest = getState().chutu.history[0];
+                if (latest) {
+                  const prev = getState().paiban.selectedAssetIds;
+                  if (!prev.includes(latest.id)) {
+                    setPaiban({ selectedAssetIds: [...prev, latest.id] });
+                  }
+                }
+                setView('paiban');
+                toast('已勾选当前成品加入新媒体排版配图池', 'success');
+              }}
+            >
+              <Icon name="layout" className="ic" size={14} /> 用于排版
             </Button>
           </div>
           <div className="panel-body" style={{ display: 'grid', placeItems: 'center', minHeight: 320 }}>

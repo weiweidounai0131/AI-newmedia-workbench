@@ -9,6 +9,7 @@ import Chuangyi from './views/Chuangyi';
 import Xigao from './views/Xigao';
 import Tishici from './views/Tishici';
 import Chutu from './views/Chutu';
+import Paiban from './views/Paiban';
 import Sucai from './views/Sucai';
 import Settings from './views/Settings';
 import { useToastMsg } from './lib/ui';
@@ -26,6 +27,7 @@ const NAV = [
       { id: 'xigao', label: '洗稿', icon: 'pen' },
       { id: 'tishici', label: '提示词', icon: 'wand' },
       { id: 'chutu', label: '出图', icon: 'image' },
+      { id: 'paiban', label: '排版', icon: 'layout' },
     ],
   },
   { id: 'sucai', label: '素材库', icon: 'archive' },
@@ -39,6 +41,7 @@ const TITLES: Record<string, string> = {
   xigao: '洗稿',
   tishici: '提示词生成',
   chutu: '出图',
+  paiban: '新媒体排版',
   sucai: '素材库',
   settings: '设置',
 };
@@ -57,6 +60,8 @@ function View({ view }: { view: string }) {
       return <Tishici />;
     case 'chutu':
       return <Chutu />;
+    case 'paiban':
+      return <Paiban />;
     case 'sucai':
       return <Sucai />;
     case 'settings':
@@ -158,7 +163,7 @@ export default function App() {
 
   const title = TITLES[view] || '';
   const crumbs =
-    view === 'home' ? null : ['xuanti', 'chuangyi', 'xigao', 'tishici', 'chutu'].includes(view) ? (
+    view === 'home' ? null : ['xuanti', 'chuangyi', 'xigao', 'tishici', 'chutu', 'paiban'].includes(view) ? (
       <>
         <span>内容</span>
         <Icon name="chevron" className="ic" size={14} />

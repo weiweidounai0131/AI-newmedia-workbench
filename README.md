@@ -240,6 +240,7 @@ npm run tauri:build
 | **wechat-mp-tools** | [`x554960766/wechat-mp-tools`](https://github.com/x554960766/wechat-mp-tools) | `v1-electron` 分支曾集成其抖音/小红书解析下载能力；`v2.0` 参考其多级解析与本地归档流程，以纯 Rust 原生下载器重写替代 |
 | **FFmpeg** | [`FFmpeg/FFmpeg`](https://github.com/FFmpeg/FFmpeg) | 承担抖音无水印视频的本地轻量化关键帧抽取，驱动视觉大模型进行口播与画面还原 |
 | **OpenAI Codex CLI** | [`openai/codex`](https://github.com/openai/codex) | 支持自动发现本机 Codex CLI 登录态，为图片生成模块提供可选的隔离订阅生图通道 |
+| **xiaohu-wechat-format** | [`xiaohuailabs/xiaohu-wechat-format`](https://github.com/xiaohuailabs/xiaohu-wechat-format) | 新媒体排版模块收录其 38 套精选主题 JSON（MIT）并参考其语义容器（`:::` / Callout）与微信兼容内联 HTML 渲染规范，以纯 TypeScript 零 Python 方式原生重构集成 |
 
 ### 桌面框架、前端界面与动效
 

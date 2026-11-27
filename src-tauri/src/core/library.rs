@@ -83,7 +83,15 @@ fn kind_for(folder: &str, name: &str) -> Option<&'static str> {
     let lower = name.to_lowercase();
     match folder {
         "选题" => lower.ends_with(".xlsx").then_some("x"),
-        "洗稿" | "创意" => lower.ends_with(".docx").then_some("w"),
+        "洗稿" | "创意" => {
+            if lower.ends_with(".docx") {
+                Some("w")
+            } else if lower.ends_with(".html") || lower.ends_with(".htm") {
+                Some("h")
+            } else {
+                None
+            }
+        }
         "图片" => (lower.ends_with(".png")
             || lower.ends_with(".jpg")
             || lower.ends_with(".jpeg")
@@ -372,6 +380,10 @@ pub fn export_file(payload: ExportPayload) -> Result<LibraryStatus, String> {
         "w" => {
             let bytes = build_docx_bytes(payload.content.as_deref().unwrap_or(""))?;
             fs::write(&full, bytes).map_err(|e| format!("保存 Word 失败：{e}"))?;
+        }
+        "h" => {
+            let html = payload.content.as_deref().unwrap_or("");
+            fs::write(&full, html.as_bytes()).map_err(|e| format!("保存 HTML 失败：{e}"))?;
         }
         _ => return Err("未知导出文件类型".into()),
     }

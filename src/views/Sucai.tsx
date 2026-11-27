@@ -311,8 +311,8 @@ export default function Sucai() {
                           <span>大小</span>
                         </div>
                         {recentFiles.map((file) => {
-                          const badgeKind = file.kind === 'x' ? 'x' : file.kind === 'i' ? 'i' : 'w';
-                          const badgeLetter = file.kind === 'x' ? 'X' : file.kind === 'i' ? 'P' : 'W';
+                          const badgeKind = file.kind === 'x' ? 'x' : file.kind === 'i' ? 'i' : file.kind === 'h' ? 'h' : 'w';
+                          const badgeLetter = file.kind === 'x' ? 'X' : file.kind === 'i' ? 'P' : file.kind === 'h' ? 'H' : 'W';
                           return (
                             <button
                               type="button"

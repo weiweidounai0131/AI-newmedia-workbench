@@ -41,7 +41,7 @@ pub fn run() {
             commands::settings::verify_capability,
             commands::settings::set_root_dir,
             commands::settings::set_xhs_download_dir,
-            // AI 业务能力（创意 / 提示词 / 洗稿 / 出图）
+            // AI 业务能力（创意 / 提示词 / 洗稿 / 出图 / 新媒体排版）
             commands::ai::creative_directions,
             commands::ai::creative_generate,
             commands::ai::creative_optimize,
@@ -50,10 +50,11 @@ pub fn run() {
             commands::ai::xigao_rewrite,
             commands::ai::chutu_generate,
             commands::ai::chutu_providers,
+            commands::ai::paiban_format,
             // 热榜内容
             commands::content::get_hot_ranks,
             commands::content::get_hot_rank_by_platform,
-            // 本地素材库与纯 Rust Word/Excel 导出
+            // 本地素材库与纯 Rust Word/Excel/HTML 导出
             commands::library::list_library,
             commands::library::set_library_root,
             commands::library::initialize_library,
@@ -66,6 +67,7 @@ pub fn run() {
             commands::library::save_topics_xlsx,
             commands::library::save_word_docx,
             commands::library::save_image_base64,
+            commands::library::save_html_file,
             // Phase 3 Rust 原生 CDP 引擎（扫码登录 / 登录态 / 主动搜索 / 冷却）
             commands::scrape::scrape_status,
             commands::scrape::scrape_cooldowns,

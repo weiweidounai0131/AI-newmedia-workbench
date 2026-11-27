@@ -1,6 +1,6 @@
 import { useEffect, useState, Fragment } from 'react';
 import { Button, Textarea, Input, Chip, Checkbox, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Spinner } from '@heroui/react';
-import { useApp, setXigao, exportTextToLib, addXigaoTableRecord, clearXigaoTable } from '../store/appStore';
+import { useApp, setXigao, exportTextToLib, addXigaoTableRecord, clearXigaoTable, importToPaiban } from '../store/appStore';
 import { api } from '../api/client';
 import { Icon } from '../icons';
 import { ActivePill, AiStreamBox, SpringProgress } from '../motion';
@@ -476,6 +476,22 @@ export default function Xigao() {
                   <Icon name="pen" className="ic" size={18} /> 洗稿文案
                 </h3>
                 <div className="spacer" />
+                <Button
+                  size="sm"
+                  variant="bordered"
+                  className="topic-outline-button"
+                  isDisabled={!hasOut || loading}
+                  onPress={() => {
+                    importToPaiban({
+                      title: sourceTitle(x.mode === 'link' ? x.recog : x.src),
+                      content: x.out,
+                      sourceLabel: '来自洗稿文案',
+                    });
+                    toast('已导入新媒体排版，可勾选配图并选择主题', 'success');
+                  }}
+                >
+                  <Icon name="layout" className="ic" size={14} /> 导入去排版
+                </Button>
                 <Button size="sm" color="primary" isLoading={wordExporting} isDisabled={!hasOut || wordExporting} onPress={() => { void exportToLibrary(); }}>
                   <Icon name="archive" className="ic" size={14} /> 导出到素材库
                 </Button>
@@ -641,16 +657,32 @@ export default function Xigao() {
                         <td>{f.source === '—' ? '—' : <span className={`topic-source topic-source-${f.source === '热榜' ? 'hot' : 'search'}`}>{f.source}</span>}</td>
                         <td>{f.link ? <a className="t-link" href={f.link} target="_blank" rel="noreferrer">打开 ↗</a> : '—'}</td>
                         <td>
-                          <a
-                            className="t-link"
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%' }}
-                            onClick={() => void downloadWord(f.content, f.fileName || f.title)}
-                          >
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {f.fileName || `洗稿+${f.title}.docx`}
-                            </span>
-                            <Icon name="download" className="ic" size={14} style={{ flexShrink: 0 }} />
-                          </a>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, maxWidth: '100%' }}>
+                            <a
+                              className="t-link"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}
+                              onClick={() => void downloadWord(f.content, f.fileName || f.title)}
+                            >
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {f.fileName || `洗稿+${f.title}.docx`}
+                              </span>
+                              <Icon name="download" className="ic" size={14} style={{ flexShrink: 0 }} />
+                            </a>
+                            <a
+                              className="t-link"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
+                              onClick={() => {
+                                importToPaiban({
+                                  title: f.title,
+                                  content: f.content,
+                                  sourceLabel: `来自洗稿表 · ${f.title}`,
+                                });
+                                toast('已导入新媒体排版', 'success');
+                              }}
+                            >
+                              <Icon name="layout" className="ic" size={13} /> 去排版
+                            </a>
+                          </div>
                         </td>
                       </tr>
                     ))
