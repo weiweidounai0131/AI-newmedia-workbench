@@ -384,6 +384,20 @@ async fn call_text_with_snapshot(
     temperature: f32,
     timeout_secs: u64,
 ) -> Result<TextResult, String> {
+    if snapshot.provider.id == settings::CODEX_CLI_PROVIDER_ID {
+        let text = run_codex_cli(system, user, &[], timeout_secs).await?;
+        return Ok(TextResult {
+            text,
+            model: "Codex CLI".to_string(),
+        });
+    }
+    if snapshot.provider.id == settings::CLAUDE_CLI_PROVIDER_ID {
+        let text = run_claude_cli(system, user, &[], timeout_secs).await?;
+        return Ok(TextResult {
+            text,
+            model: "Claude CLI".to_string(),
+        });
+    }
     let client = build_http_client_for(&snapshot.provider.base_url, timeout_secs)?;
     let resp = match snapshot.provider.protocol {
         ProviderProtocol::OpenaiChatCompletions => {
@@ -622,6 +636,35 @@ pub async fn generate_text_stream(
 ) -> Result<TextResult, String> {
     let t_start = std::time::Instant::now();
     let snapshot = settings::resolve_request(CapId::Text, None)?;
+    if settings::is_local_cli_provider(&snapshot.provider.id) {
+        let _ = app.emit(
+            "ai-stream",
+            AiStreamEvent {
+                channel: channel.to_string(),
+                text: String::new(),
+                done: false,
+            },
+        );
+        let res = call_text_with_snapshot(&snapshot, system, user, temperature.unwrap_or(0.7), 180).await?;
+        crate::core::logger::info(
+            "ai_stream",
+            format!(
+                "done channel={channel} model={} total_ms={} out_chars={}",
+                res.model,
+                t_start.elapsed().as_millis(),
+                res.text.chars().count()
+            ),
+        );
+        let _ = app.emit(
+            "ai-stream",
+            AiStreamEvent {
+                channel: channel.to_string(),
+                text: res.text.clone(),
+                done: true,
+            },
+        );
+        return Ok(res);
+    }
     let client = build_http_client_for(&snapshot.provider.base_url, 150)?;
     let temp = temperature.unwrap_or(0.7);
     let sys_chars = system.map(|s| s.chars().count()).unwrap_or(0);
@@ -926,6 +969,25 @@ pub async fn recognize_media(
     system: Option<&str>,
 ) -> Result<TextResult, String> {
     let snapshot = settings::resolve_request(cap, None)?;
+    let prompt_text = if cap == CapId::VisionVideo {
+        "以下是一段短视频按时间均匀抽取的关键画面帧。请结合画面内容、字幕文字与场景变化，完整还原该视频的核心口播观点、步骤要点与结构，输出清晰完整的中文稿件供后续洗稿改写。"
+    } else {
+        "请忠实识别并提取上述素材中的全部关键信息、画面要点与可读文字，输出清晰完整的中文稿件供后续改写。"
+    };
+    if snapshot.provider.id == settings::CODEX_CLI_PROVIDER_ID {
+        let text = run_codex_cli(system, prompt_text, parts, 180).await?;
+        return Ok(TextResult {
+            text,
+            model: "Codex CLI".to_string(),
+        });
+    }
+    if snapshot.provider.id == settings::CLAUDE_CLI_PROVIDER_ID {
+        let text = run_claude_cli(system, prompt_text, parts, 180).await?;
+        return Ok(TextResult {
+            text,
+            model: "Claude CLI".to_string(),
+        });
+    }
     let client = build_http_client_for(&snapshot.provider.base_url, 150)?;
     crate::core::logger::info(
         "ai_proxy",
@@ -938,11 +1000,6 @@ pub async fn recognize_media(
             is_loopback_base_url(&snapshot.provider.base_url)
         ),
     );
-    let prompt_text = if cap == CapId::VisionVideo {
-        "以下是一段短视频按时间均匀抽取的关键画面帧。请结合画面内容、字幕文字与场景变化，完整还原该视频的核心口播观点、步骤要点与结构，输出清晰完整的中文稿件供后续洗稿改写。"
-    } else {
-        "请忠实识别并提取上述素材中的全部关键信息、画面要点与可读文字，输出清晰完整的中文稿件供后续改写。"
-    };
 
     let resp = match snapshot.provider.protocol {
         ProviderProtocol::OpenaiChatCompletions => {
@@ -1481,13 +1538,32 @@ fn enriched_child_path() -> String {
     extras.join(sep)
 }
 
-/// 快速同步探测本机 Codex CLI 是否存在并已登录（用于设置页配置列表展示，耗时 < 1ms）
+fn find_bin_in_path_env(names: &[&str]) -> Option<String> {
+    let path_str = enriched_child_path();
+    let sep = if cfg!(target_os = "windows") { ';' } else { ':' };
+    for dir in path_str.split(sep).filter(|s| !s.trim().is_empty()) {
+        for name in names {
+            let p = std::path::Path::new(dir).join(name);
+            if p.is_file() {
+                return Some(p.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 快速同步探测本机 Codex CLI 是否存在（用于设置页模型列表展示，耗时 < 1ms）
 pub fn is_codex_cli_available_sync() -> bool {
+    codex_cli_path_sync().is_some()
+}
+
+/// 检查本机 Codex CLI 是否已完成订阅登录（~/.codex/auth.json）
+pub fn is_codex_cli_logged_in_sync() -> bool {
     let Some(home) = dirs::home_dir() else {
         return false;
     };
     let auth_path = home.join(".codex").join("auth.json");
-    let auth_ok = std::fs::read_to_string(&auth_path)
+    std::fs::read_to_string(&auth_path)
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .map(|v| {
@@ -1496,11 +1572,7 @@ pub fn is_codex_cli_available_sync() -> bool {
                     .and_then(|t| t.as_str())
                     .is_some()
         })
-        .unwrap_or(false);
-    if !auth_ok {
-        return false;
-    }
-    codex_cli_path_sync().is_some()
+        .unwrap_or(false)
 }
 
 pub fn codex_cli_path_sync() -> Option<String> {
@@ -1516,6 +1588,9 @@ pub fn codex_cli_path_sync() -> Option<String> {
         candidates.push(std::path::PathBuf::from(
             "/Applications/ChatGPT.app/Contents/Resources/codex",
         ));
+        candidates.push(std::path::PathBuf::from(
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        ));
         candidates.push(std::path::PathBuf::from("/opt/homebrew/bin/codex"));
         candidates.push(std::path::PathBuf::from("/usr/local/bin/codex"));
     }
@@ -1528,13 +1603,299 @@ pub fn codex_cli_path_sync() -> Option<String> {
         candidates.push(home.join(".local").join("bin").join(bin));
         candidates.push(home.join(".codex").join("bin").join(bin));
         candidates.push(home.join(".npm-global").join("bin").join(bin));
+        #[cfg(target_os = "windows")]
+        {
+            candidates.push(home.join("AppData").join("Roaming").join("npm").join("codex.cmd"));
+            candidates.push(home.join("AppData").join("Roaming").join("npm").join("codex.exe"));
+        }
     }
     for path in candidates {
         if path.is_file() {
             return Some(path.to_string_lossy().to_string());
         }
     }
+    let names: &[&str] = if cfg!(target_os = "windows") {
+        &["codex.exe", "codex.cmd"]
+    } else {
+        &["codex"]
+    };
+    find_bin_in_path_env(names)
+}
+
+/// 快速同步探测本机 Claude Code CLI 是否存在（耗时 < 1ms）
+pub fn is_claude_cli_available_sync() -> bool {
+    claude_cli_path_sync().is_some()
+}
+
+pub fn claude_cli_path_sync() -> Option<String> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(custom) = std::env::var("NEWMEDIA_CLAUDE_CLI") {
+        let t = custom.trim();
+        if !t.is_empty() {
+            candidates.push(std::path::PathBuf::from(t));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(std::path::PathBuf::from("/opt/homebrew/bin/claude"));
+        candidates.push(std::path::PathBuf::from("/usr/local/bin/claude"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        let bin = if cfg!(target_os = "windows") {
+            "claude.exe"
+        } else {
+            "claude"
+        };
+        candidates.push(home.join(".local").join("bin").join(bin));
+        candidates.push(home.join(".claude").join("local").join(bin));
+        candidates.push(home.join(".npm-global").join("bin").join(bin));
+        #[cfg(target_os = "windows")]
+        {
+            candidates.push(home.join("AppData").join("Roaming").join("npm").join("claude.cmd"));
+            candidates.push(home.join("AppData").join("Roaming").join("npm").join("claude.exe"));
+        }
+    }
+    for path in candidates {
+        if path.is_file() {
+            return Some(path.to_string_lossy().to_string());
+        }
+    }
+    let names: &[&str] = if cfg!(target_os = "windows") {
+        &["claude.exe", "claude.cmd"]
+    } else {
+        &["claude"]
+    };
+    find_bin_in_path_env(names)
+}
+
+async fn claude_cli_path() -> Option<String> {
+    if let Some(found) = claude_cli_path_sync() {
+        return Some(found);
+    }
+    let probe = tokio::process::Command::new("claude")
+        .env("PATH", enriched_child_path())
+        .arg("--version")
+        .output()
+        .await;
+    if probe.map(|o| o.status.success()).unwrap_or(false) {
+        return Some("claude".to_string());
+    }
     None
+}
+
+fn write_vision_parts_to_dir(
+    parts: &[VisionPart],
+    dir: &std::path::Path,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut paths = Vec::new();
+    for (idx, part) in parts.iter().enumerate() {
+        let raw_b64 = part
+            .data
+            .split_once(";base64,")
+            .map(|(_, b)| b)
+            .unwrap_or(part.data.as_str())
+            .trim();
+        let bytes = B64
+            .decode(raw_b64)
+            .map_err(|e| format!("解析第 {} 张图片 base64 失败：{e}", idx + 1))?;
+        let ext = match part.mime.as_deref().unwrap_or("") {
+            m if m.contains("png") => "png",
+            m if m.contains("webp") => "webp",
+            m if m.contains("gif") => "gif",
+            _ => "jpg",
+        };
+        let p = dir.join(format!("img-{}.{}", idx + 1, ext));
+        std::fs::write(&p, bytes).map_err(|e| format!("写入临时识别图片失败：{e}"))?;
+        paths.push(p);
+    }
+    Ok(paths)
+}
+
+/// 通过本机 Codex CLI 执行文本生成 / 视觉识别（stdin 传入提示词，-o 拿干净输出）
+async fn run_codex_cli(
+    system: Option<&str>,
+    user: &str,
+    parts: &[VisionPart],
+    timeout_secs: u64,
+) -> Result<String, String> {
+    if !is_codex_cli_logged_in_sync() {
+        return Err("未检测到 Codex 订阅登录，请先在终端完成 Codex 登录".into());
+    }
+    let cli = codex_cli_path()
+        .await
+        .ok_or_else(|| "未检测到本机 Codex CLI".to_string())?;
+    let temp_dir = std::env::temp_dir().join(format!("newmedia-codex-run-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
+    let out_file = temp_dir.join("last_message.txt");
+
+    let run_res = async {
+        let img_paths = write_vision_parts_to_dir(parts, &temp_dir)?;
+        let prompt = match system.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sys) => format!("【系统要求】\n{sys}\n\n【用户任务】\n{user}"),
+            None => user.to_string(),
+        };
+
+        let mut cmd = tokio::process::Command::new(&cli);
+        cmd.env("PATH", enriched_child_path())
+            .current_dir(&temp_dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .args([
+                "exec",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+                "-c",
+                "model_reasoning_effort=\"low\"",
+                "-o",
+            ])
+            .arg(&out_file);
+        for p in &img_paths {
+            cmd.arg("-i").arg(p);
+        }
+        cmd.arg("-");
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd.spawn().map_err(|e| format!("启动 Codex CLI 失败：{e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            stdin
+                .write_all(prompt.as_bytes())
+                .await
+                .map_err(|e| format!("向 Codex CLI 写入提示词失败：{e}"))?;
+            let _ = stdin.shutdown().await;
+        }
+        let output = tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait_with_output())
+            .await
+            .map_err(|_| format!("Codex CLI 响应超时（>{timeout_secs}s）"))?
+            .map_err(|e| format!("等待 Codex CLI 失败：{e}"))?;
+
+        if !output.status.success() {
+            let err_s = String::from_utf8_lossy(&output.stderr);
+            let out_s = String::from_utf8_lossy(&output.stdout);
+            let detail = if !err_s.trim().is_empty() {
+                err_s.trim()
+            } else {
+                out_s.trim()
+            };
+            return Err(format!(
+                "Codex CLI 执行失败：{}",
+                detail.chars().take(280).collect::<String>()
+            ));
+        }
+
+        let text = std::fs::read_to_string(&out_file)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| String::from_utf8_lossy(&output.stdout).trim().to_string());
+        if text.is_empty() {
+            return Err("Codex CLI 未返回任何内容".into());
+        }
+        Ok(text)
+    }
+    .await;
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    run_res
+}
+
+/// 通过本机 Claude Code CLI 执行文本生成 / 视觉识别（stdin 传入提示词，-p 非交互输出）
+async fn run_claude_cli(
+    system: Option<&str>,
+    user: &str,
+    parts: &[VisionPart],
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let cli = claude_cli_path()
+        .await
+        .ok_or_else(|| "未检测到本机 Claude CLI".to_string())?;
+    let temp_dir = std::env::temp_dir().join(format!("newmedia-claude-run-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).map_err(|e| format!("创建临时目录失败：{e}"))?;
+
+    let run_res = async {
+        let img_paths = write_vision_parts_to_dir(parts, &temp_dir)?;
+        let prompt = if img_paths.is_empty() {
+            user.to_string()
+        } else {
+            let files_desc = img_paths
+                .iter()
+                .map(|p| format!("- {}", p.to_string_lossy()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("请先使用 Read 工具查看以下图片文件，再根据要求输出完整中文结果：\n{files_desc}\n\n任务要求：\n{user}")
+        };
+
+        let mut cmd = tokio::process::Command::new(&cli);
+        cmd.env("PATH", enriched_child_path())
+            .current_dir(&temp_dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .args(["-p", "--output-format", "text", "--no-session-persistence"]);
+
+        if let Some(sys) = system.map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.arg("--append-system-prompt").arg(sys);
+        }
+        if img_paths.is_empty() {
+            cmd.args(["--tools", ""]);
+        } else {
+            cmd.arg("--add-dir")
+                .arg(&temp_dir)
+                .args(["--allowedTools", "Read"]);
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = cmd.spawn().map_err(|e| format!("启动 Claude CLI 失败：{e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            stdin
+                .write_all(prompt.as_bytes())
+                .await
+                .map_err(|e| format!("向 Claude CLI 写入提示词失败：{e}"))?;
+            let _ = stdin.shutdown().await;
+        }
+        let output = tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait_with_output())
+            .await
+            .map_err(|_| format!("Claude CLI 响应超时（>{timeout_secs}s）"))?
+            .map_err(|e| format!("等待 Claude CLI 失败：{e}"))?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let combined_lower = format!("{stdout}\n{stderr}").to_lowercase();
+        if combined_lower.contains("not logged in")
+            || combined_lower.contains("please run /login")
+            || combined_lower.contains("invalid api key")
+        {
+            return Err("本机 Claude CLI 尚未登录，请先在终端运行 claude 并完成 /login 登录".into());
+        }
+        if !output.status.success() {
+            let detail = if !stderr.is_empty() { &stderr } else { &stdout };
+            return Err(format!(
+                "Claude CLI 执行失败：{}",
+                detail.chars().take(280).collect::<String>()
+            ));
+        }
+        if stdout.is_empty() {
+            return Err("Claude CLI 未返回任何内容".into());
+        }
+        Ok(stdout)
+    }
+    .await;
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    run_res
 }
 
 /// 识别本机 Codex CLI 路径（兼容 Finder 启动时丢失终端 PATH 的 macOS 场景与 Windows 场景）
@@ -1850,17 +2211,30 @@ pub async fn verify_capability(
     provider_id: Option<&str>,
     model: Option<&str>,
 ) -> Result<String, String> {
-    let is_codex_target = cap == CapId::Image
-        && (provider_id == Some(settings::CODEX_CLI_PROVIDER_ID)
-            || (provider_id.is_none() && settings::is_active_image_codex_cli()));
-    if is_codex_target {
-        let status = chutu_providers_status().await;
-        if status.codex.available {
-            return Ok("Codex CLI（本机订阅）".to_string());
-        }
-        return Err(status.codex.message);
-    }
     let snapshot = settings::resolve_request_for(cap, provider_id, model)?;
+    if snapshot.provider.id == settings::CODEX_CLI_PROVIDER_ID {
+        let status = chutu_providers_status().await;
+        if !status.codex.available {
+            return Err(status.codex.message);
+        }
+        if cap != CapId::Image {
+            run_codex_cli(None, "请仅回复 OK", &[], 60).await?;
+        }
+        settings::mark_verified(&snapshot)?;
+        return Ok(format!(
+            "Codex CLI{}",
+            status
+                .codex
+                .version
+                .map(|v| format!(" ({v})"))
+                .unwrap_or_default()
+        ));
+    }
+    if snapshot.provider.id == settings::CLAUDE_CLI_PROVIDER_ID {
+        run_claude_cli(None, "请仅回复 OK", &[], 60).await?;
+        settings::mark_verified(&snapshot)?;
+        return Ok("Claude CLI（本机订阅）".to_string());
+    }
     match cap {
         CapId::Image => {
             // 出图槽位避免消耗生图费用：以 GET /models 核验鉴权与通道可达性

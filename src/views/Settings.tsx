@@ -474,9 +474,18 @@ export default function Settings() {
     : undefined;
   const selectedModel = selectedDraftModel();
 
+  function isLocalCliConfig(config: CapabilityModelConfigSummary): boolean {
+    return (
+      config.editable === false
+      || config.removable === false
+      || config.providerId === 'codex-cli'
+      || config.providerId === 'claude-cli'
+    );
+  }
+
   function configStatus(config: CapabilityModelConfigSummary): string {
-    if (config.editable === false || config.providerId === 'codex-cli') return '已就绪';
-    if (config.active && config.verified) return '已验证';
+    if (isLocalCliConfig(config)) return config.verified ? '已验证' : '已就绪';
+    if (config.verified) return '已验证';
     if (!config.configured) return '未配置';
     return config.active ? '已保存，未验证' : '已保存';
   }
@@ -503,12 +512,23 @@ export default function Settings() {
             {(Object.keys(CAPABILITY_TITLES) as CapId[]).map((cap) => {
               const summary = settings?.caps.find((item) => item.cap === cap);
               const current = summary?.configurations.find((item) => item.active);
-              const status = summary?.verified ? '已验证' : summary?.configured ? '已保存，未验证' : '未配置';
+              const currentIsLocalCli = current ? isLocalCliConfig(current) : false;
+              const status = summary?.verified
+                ? '已验证'
+                : currentIsLocalCli
+                  ? '已就绪'
+                  : summary?.configured
+                    ? '已保存，未验证'
+                    : '未配置';
               return (
                 <article className="ai-model-card" key={cap} data-testid={`ai-model-card-${cap}`}>
                   <div className="ai-model-card-title">{CAPABILITY_TITLES[cap]}</div>
-                  <div className="ai-model-card-current">{current ? `${current.providerLabel} · ${current.model}` : `${summary?.providerLabel ?? '未配置'} · ${summary?.model ?? '未选择模型'}`}</div>
-                  <span className={`ai-model-status ${status === '未配置' ? 'empty' : status === '已验证' ? 'verified' : 'saved'}`}>{status}</span>
+                  <div className="ai-model-card-current">
+                    {current
+                      ? `${current.providerLabel} · ${currentIsLocalCli ? current.modelLabel : current.model}`
+                      : `${summary?.providerLabel ?? '未配置'} · ${summary?.model ?? '未选择模型'}`}
+                  </div>
+                  <span className={`ai-model-status ${status === '未配置' ? 'empty' : (status === '已验证' || status === '已就绪') ? 'verified' : 'saved'}`}>{status}</span>
                   <Button className="ai-model-edit-button" size="sm" variant="bordered" onPress={() => openCapabilitySettings(cap)}>修改模型</Button>
                 </article>
               );
@@ -548,8 +568,8 @@ export default function Settings() {
                           </span>
                         </label>
                         <div className="capability-config-status">
-                          <span className={`ai-model-status ${configStatus(config) === '未配置' ? 'empty' : (config.verified || config.editable === false) ? 'verified' : 'saved'}`}>{configStatus(config)}</span>
-                          {config.configured && config.editable !== false && config.providerId !== 'codex-cli' && (() => {
+                          <span className={`ai-model-status ${configStatus(config) === '未配置' ? 'empty' : (config.verified || isLocalCliConfig(config)) ? 'verified' : 'saved'}`}>{configStatus(config)}</span>
+                          {config.configured && (() => {
                             const vKey = `${configModalCap}::${config.providerId}::${config.model}`;
                             const busy = Boolean(verifying[vKey]);
                             return (
@@ -567,10 +587,12 @@ export default function Settings() {
                           })()}
                         </div>
                         <div className="capability-config-actions">
-                          {config.editable !== false && config.providerId !== 'codex-cli' && (
-                            <Button size="sm" variant="light" onPress={() => startEditCapabilityConfig(configModalCap, config)}>编辑</Button>
+                          {!isLocalCliConfig(config) && (
+                            <>
+                              <Button size="sm" variant="light" onPress={() => startEditCapabilityConfig(configModalCap, config)}>编辑</Button>
+                              <Button size="sm" variant="light" color="danger" onPress={() => requestDeleteCapabilityConfig(configModalCap, config)}>移除</Button>
+                            </>
                           )}
-                          <Button size="sm" variant="light" color="danger" onPress={() => requestDeleteCapabilityConfig(configModalCap, config)}>移除</Button>
                         </div>
                       </article>
                     ))}
@@ -606,7 +628,7 @@ export default function Settings() {
                           >
                             <option value="custom">自定义第三方</option>
                             {currentConfigOptions.map((item, index) => (
-                              item.editable === false || item.providerId === 'codex-cli'
+                              isLocalCliConfig(item)
                                 ? null
                                 : <option value={String(index + 1)} key={`${item.providerId}:${item.model}`}>{item.providerLabel} · {item.model}</option>
                             ))}

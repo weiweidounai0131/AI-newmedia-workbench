@@ -21,7 +21,13 @@ use crate::core::paths::resolve_app_data_dir;
 
 const KEYRING_SERVICE: &str = "com.gztelecom.newmedia.workbench.rs";
 pub const CODEX_CLI_PROVIDER_ID: &str = "codex-cli";
-pub const CODEX_CLI_MODEL_ID: &str = "codex-cli-image";
+pub const CODEX_CLI_MODEL_ID: &str = "codex-cli";
+pub const CLAUDE_CLI_PROVIDER_ID: &str = "claude-cli";
+pub const CLAUDE_CLI_MODEL_ID: &str = "claude-cli";
+
+pub fn is_local_cli_provider(id: &str) -> bool {
+    id == CODEX_CLI_PROVIDER_ID || id == CLAUDE_CLI_PROVIDER_ID
+}
 
 fn codex_cli_provider_record() -> ProviderRecord {
     ProviderRecord {
@@ -33,12 +39,36 @@ fn codex_cli_provider_record() -> ProviderRecord {
         protocol: ProviderProtocol::OpenaiChatCompletions,
         models: vec![ProviderModel {
             id: CODEX_CLI_MODEL_ID.to_string(),
-            label: Some("本机订阅（免 API Key）".to_string()),
-            capabilities: vec![CapId::Image],
+            label: Some("本机 CLI（免 API Key）".to_string()),
+            capabilities: vec![
+                CapId::Text,
+                CapId::VisionImg,
+                CapId::VisionVideo,
+                CapId::Image,
+            ],
         }],
         builtin: true,
         revision: 1,
-        scope_cap: Some(CapId::Image),
+        scope_cap: None,
+    }
+}
+
+fn claude_cli_provider_record() -> ProviderRecord {
+    ProviderRecord {
+        id: CLAUDE_CLI_PROVIDER_ID.to_string(),
+        label: "Claude CLI".to_string(),
+        portal: None,
+        key_id: CLAUDE_CLI_PROVIDER_ID.to_string(),
+        base_url: "local://claude-cli".to_string(),
+        protocol: ProviderProtocol::AnthropicMessages,
+        models: vec![ProviderModel {
+            id: CLAUDE_CLI_MODEL_ID.to_string(),
+            label: Some("本机 CLI（免 API Key）".to_string()),
+            capabilities: vec![CapId::Text, CapId::VisionImg, CapId::VisionVideo],
+        }],
+        builtin: true,
+        revision: 1,
+        scope_cap: None,
     }
 }
 
@@ -123,6 +153,7 @@ pub struct CapabilityModelConfigSummary {
     pub active: bool,
     pub verified: bool,
     pub editable: bool,
+    pub removable: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -431,9 +462,12 @@ fn all_providers(stored: &StoredSettings) -> Vec<ProviderRecord> {
         map.insert(id.clone(), rec.clone());
     }
     let mut list: Vec<ProviderRecord> = Vec::new();
-    // 仅当本机检测到已登录的 Codex CLI 且未被用户移除时，在图片生成中提供 Codex CLI 选项
-    if ai_proxy::is_codex_cli_available_sync() && !stored.codex_cli_removed {
+    // 本机检测到 Codex CLI / Claude CLI 时，自动提供统一的只读本机 CLI 配置（只能验证，不可编辑与移除）
+    if ai_proxy::is_codex_cli_available_sync() {
         list.push(codex_cli_provider_record());
+    }
+    if ai_proxy::is_claude_cli_available_sync() {
+        list.push(claude_cli_provider_record());
     }
     // 保持内置顺序在前，自定义按 id 稳定排序在后
     list.extend(
@@ -454,6 +488,12 @@ pub fn provider_by_id(stored: &StoredSettings, id: &str) -> Option<ProviderRecor
         }
         return None;
     }
+    if id == CLAUDE_CLI_PROVIDER_ID {
+        if ai_proxy::is_claude_cli_available_sync() {
+            return Some(claude_cli_provider_record());
+        }
+        return None;
+    }
     if let Some(rec) = stored.provider_catalog.get(id) {
         return Some(rec.clone());
     }
@@ -466,7 +506,6 @@ pub fn is_active_image_codex_cli() -> bool {
         return false;
     };
     stored.providers.get(&CapId::Image).map(String::as_str) == Some(CODEX_CLI_PROVIDER_ID)
-        && !stored.codex_cli_removed
         && ai_proxy::is_codex_cli_available_sync()
 }
 
@@ -495,12 +534,13 @@ fn active_pair(stored: &StoredSettings, cap: CapId) -> (String, String) {
         .cloned()
         .unwrap_or_else(|| cap.default_model().to_string());
 
-    // 若之前选了 Codex CLI 但当前机器未检测到或已被移除，或旧版配置指向已精简掉的内置项（如 aihubmix），自动回退到默认供应商
-    if (cap == CapId::Image
-        && provider_id == CODEX_CLI_PROVIDER_ID
-        && (stored.codex_cli_removed || !ai_proxy::is_codex_cli_available_sync()))
-        || provider_by_id(stored, &provider_id).is_none()
-    {
+    // 兼容旧版 codex-cli-image 模型 ID，统一归一为 codex-cli
+    if provider_id == CODEX_CLI_PROVIDER_ID && model == "codex-cli-image" {
+        model = CODEX_CLI_MODEL_ID.to_string();
+    }
+
+    // 若之前选了本机 CLI 但当前机器未安装，或旧版配置指向已精简掉的内置项，自动回退到默认供应商
+    if provider_by_id(stored, &provider_id).is_none() {
         provider_id = cap.default_provider_id().to_string();
         model = cap.default_model().to_string();
     }
@@ -517,6 +557,9 @@ fn cap_configs_for(
     let (active_p, active_m) = active_pair(stored, cap);
 
     let is_removed = |pid: &str, mid: &str| -> bool {
+        if is_local_cli_provider(pid) {
+            return false;
+        }
         if pid == active_p && mid == active_m {
             return false;
         }
@@ -527,7 +570,10 @@ fn cap_configs_for(
             .unwrap_or(false)
     };
 
-    let mut push_unique = |provider_id: String, model: String| {
+    let mut push_unique = |provider_id: String, mut model: String| {
+        if provider_id == CODEX_CLI_PROVIDER_ID && model == "codex-cli-image" {
+            model = CODEX_CLI_MODEL_ID.to_string();
+        }
         if is_removed(&provider_id, &model) {
             return;
         }
@@ -537,7 +583,19 @@ fn cap_configs_for(
         }
     };
 
-    // 先放显式保存的能力配置
+    // 本机检测到的 CLI 统一置顶展示（所有能力一致）
+    for p in providers {
+        if !is_local_cli_provider(&p.id) {
+            continue;
+        }
+        for m in &p.models {
+            if m.capabilities.contains(&cap) {
+                push_unique(p.id.clone(), m.id.clone());
+            }
+        }
+    }
+
+    // 再放显式保存的能力配置
     if let Some(saved) = stored.capability_configs.get(&cap) {
         for item in saved {
             if providers.iter().any(|p| p.id == item.provider_id) {
@@ -578,7 +636,7 @@ pub fn build_summary(stored: &StoredSettings) -> SettingsSummary {
     let provider_summaries: Vec<ProviderSummary> = providers
         .iter()
         .map(|p| {
-            let key_ok = if p.id == CODEX_CLI_PROVIDER_ID {
+            let key_ok = if is_local_cli_provider(&p.id) {
                 true
             } else {
                 is_key_configured(stored, &p.key_id)
@@ -619,8 +677,8 @@ pub fn build_summary(stored: &StoredSettings) -> SettingsSummary {
             let Some(p) = provider_map.get(&entry.provider_id) else {
                 continue;
             };
-            let is_codex = p.id == CODEX_CLI_PROVIDER_ID;
-            let configured = if is_codex {
+            let is_local_cli = is_local_cli_provider(&p.id);
+            let configured = if is_local_cli {
                 true
             } else {
                 is_key_configured(stored, &p.key_id)
@@ -634,16 +692,12 @@ pub fn build_summary(stored: &StoredSettings) -> SettingsSummary {
                     && s.provider_revision == p.revision
                     && s.key_version == key_ver
             };
-            let verified = if is_codex {
-                true
-            } else {
-                stored
-                    .verified_configs
-                    .get(&cfg_key)
-                    .map(stamp_matches)
-                    .unwrap_or(false)
-                    || stamp.map(stamp_matches).unwrap_or(false)
-            };
+            let verified = stored
+                .verified_configs
+                .get(&cfg_key)
+                .map(stamp_matches)
+                .unwrap_or(false)
+                || stamp.map(stamp_matches).unwrap_or(false);
             let model_label = p
                 .models
                 .iter()
@@ -663,7 +717,8 @@ pub fn build_summary(stored: &StoredSettings) -> SettingsSummary {
                 configured,
                 active,
                 verified,
-                editable: !is_codex,
+                editable: !is_local_cli,
+                removable: !is_local_cli,
             });
         }
 
@@ -682,7 +737,7 @@ pub fn build_summary(stored: &StoredSettings) -> SettingsSummary {
                 if !m_list.contains(&active_model) {
                     m_list.insert(0, active_model.clone());
                 }
-                let ap_configured = if ap.id == CODEX_CLI_PROVIDER_ID {
+                let ap_configured = if is_local_cli_provider(&ap.id) {
                     true
                 } else {
                     is_key_configured(stored, &ap.key_id)
@@ -770,12 +825,19 @@ pub fn resolve_request_for(
     if !provider.protocol.supports_cap(cap) {
         return Err(format!("当前协议不支持「{}」能力", cap.label()));
     }
-    let api_key = get_key_plaintext(&stored, &provider.key_id)
-        .ok_or_else(|| format!("请先在设置页为「{}」配置 {} 的 API Key", cap.label(), provider.label))?;
-    let model = model_override
+    let api_key = if is_local_cli_provider(&provider.id) {
+        String::new()
+    } else {
+        get_key_plaintext(&stored, &provider.key_id)
+            .ok_or_else(|| format!("请先在设置页为「{}」配置 {} 的 API Key", cap.label(), provider.label))?
+    };
+    let mut model = model_override
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or(active_model);
+    if provider.id == CODEX_CLI_PROVIDER_ID && model == "codex-cli-image" {
+        model = CODEX_CLI_MODEL_ID.to_string();
+    }
     let key_id = provider.key_id.clone();
     let key_version = *stored.key_versions.get(&key_id).unwrap_or(&0);
 
@@ -792,21 +854,27 @@ pub fn resolve_request_for(
 pub fn set_capability(cap: CapId, provider_id: &str, model: &str) -> Result<SettingsSummary, String> {
     let _g = SETTINGS_LOCK.lock().unwrap();
     let mut stored = load_stored()?;
-    if provider_id == CODEX_CLI_PROVIDER_ID {
-        if cap != CapId::Image {
-            return Err("Codex CLI 仅支持图片生成能力".into());
+    if provider_id == CODEX_CLI_PROVIDER_ID && !ai_proxy::is_codex_cli_available_sync() {
+        return Err("未检测到本机 Codex CLI".into());
+    }
+    if provider_id == CLAUDE_CLI_PROVIDER_ID {
+        if cap == CapId::Image {
+            return Err("Claude CLI 暂不支持直接生成图片".into());
         }
-        if !ai_proxy::is_codex_cli_available_sync() {
-            return Err("未检测到已登录的本机 Codex CLI".into());
+        if !ai_proxy::is_claude_cli_available_sync() {
+            return Err("未检测到本机 Claude CLI".into());
         }
-        stored.codex_cli_removed = false;
     }
     let provider = provider_by_id(&stored, provider_id)
         .ok_or_else(|| format!("供应商不存在：{provider_id}"))?;
     if !provider.protocol.supports_cap(cap) {
         return Err(format!("所选协议不支持「{}」能力", cap.label()));
     }
-    let model_trimmed = model.trim();
+    let model_trimmed = if provider_id == CODEX_CLI_PROVIDER_ID && model.trim() == "codex-cli-image" {
+        CODEX_CLI_MODEL_ID
+    } else {
+        model.trim()
+    };
     if model_trimmed.is_empty() {
         return Err("模型 ID 不能为空".into());
     }
@@ -877,8 +945,8 @@ pub fn save_provider(draft: ProviderDraft) -> Result<(String, SettingsSummary), 
     } else {
         target_id.unwrap()
     };
-    if id == CODEX_CLI_PROVIDER_ID {
-        return Err("Codex CLI 为本机自动探测项，仅支持勾选或移除，不能编辑配置".into());
+    if is_local_cli_provider(&id) {
+        return Err("本机 CLI 为系统自动检测项，仅支持启用和验证，不可编辑配置".into());
     }
 
     let existing = provider_by_id(&stored, &id);
@@ -1032,10 +1100,8 @@ pub fn delete_capability_config(
         return Err("当前正在使用的模型配置不能直接删除，请先切换到其他配置".into());
     }
 
-    if cap == CapId::Image && provider_id == CODEX_CLI_PROVIDER_ID {
-        stored.codex_cli_removed = true;
-        save_stored(&stored)?;
-        return Ok(build_summary(&stored));
+    if is_local_cli_provider(provider_id) {
+        return Err("本机 CLI 为系统自动检测项，不可移除".into());
     }
 
     if let Some(list) = stored.capability_configs.get_mut(&cap) {
@@ -1167,6 +1233,7 @@ mod tests {
             find_cap(cap)
                 .configurations
                 .iter()
+                .filter(|c| !is_local_cli_provider(&c.provider_id))
                 .map(|c| c.provider_id.as_str())
                 .collect()
         };
@@ -1175,6 +1242,16 @@ mod tests {
         for cap in [CapId::Text, CapId::VisionImg, CapId::VisionVideo] {
             assert_eq!(provider_ids(cap), vec!["deepseek", "zhipu", "qwen"]);
             assert!(!find_cap(cap).configured);
+        }
+        // 本机检测到的 CLI 全部锁定为不可编辑、不可移除
+        for cap in CapId::ALL {
+            for cfg in &find_cap(cap).configurations {
+                if is_local_cli_provider(&cfg.provider_id) {
+                    assert!(!cfg.editable);
+                    assert!(!cfg.removable);
+                    assert!(cfg.configured);
+                }
+            }
         }
         assert_eq!(find_cap(CapId::Text).provider, "deepseek");
         assert_eq!(find_cap(CapId::VisionImg).provider, "zhipu");

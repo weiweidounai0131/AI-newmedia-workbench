@@ -41,6 +41,7 @@ export interface CapabilityModelConfigSummary {
   active: boolean;
   verified: boolean;
   editable?: boolean;
+  removable?: boolean;
 }
 
 export interface CapSummary {
