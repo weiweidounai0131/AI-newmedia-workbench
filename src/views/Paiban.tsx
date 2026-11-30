@@ -95,6 +95,7 @@ export default function Paiban() {
   const [streamDraft, setStreamDraft] = useState('');
   const [archiving, setArchiving] = useState(false);
   const mdTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const themeScrollerRef = useRef<HTMLDivElement | null>(null);
 
   // 自动拉取本地素材库，加载图片缩略图
   useEffect(() => {
@@ -126,15 +127,15 @@ export default function Paiban() {
     };
   }, [libImages, libThumbMap]);
 
-  // 订阅 AI 流式排版事件
+  // 订阅 AI 流式排版事件（后端 ai_proxy 推送累计全量 text 字段）
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
     void api
-      .listen<{ channel?: string; chunk?: string; done?: boolean }>('ai-stream', (payload) => {
+      .listen<{ channel?: string; text?: string; done?: boolean }>('ai-stream', (payload) => {
         if (disposed || payload?.channel !== 'paiban-out') return;
-        if (payload.chunk) {
-          setStreamDraft((prev) => prev + payload.chunk);
+        if (typeof payload.text === 'string' && payload.text.length > 0) {
+          setStreamDraft(payload.text);
         }
       })
       .then((fn) => {
@@ -146,6 +147,14 @@ export default function Paiban() {
       unlisten?.();
     };
   }, []);
+
+  // 主题切换时自动将高亮胶囊滚动至可视区
+  useEffect(() => {
+    const scroller = themeScrollerRef.current;
+    if (!scroller) return;
+    const activeBtn = scroller.querySelector<HTMLButtonElement>('.paiban-theme-pill.active');
+    activeBtn?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+  }, [paiban.themeId, themeGroup]);
 
   // 汇总出图成品 + 本地素材库图片 + 本地上传图片
   const allAssets = useMemo<UnifiedImageAsset[]>(() => {
@@ -531,7 +540,7 @@ export default function Paiban() {
                   onValueChange={(v) =>
                     setPaiban({
                       sourceText: v,
-                      formattedMd: paiban.formattedMd ? paiban.formattedMd : v,
+                      formattedMd: !paiban.formattedMd || paiban.formattedMd === paiban.sourceText ? v : paiban.formattedMd,
                     })
                   }
                   placeholder="可直接粘贴公众号/自媒体正文，或点击上方「导入洗稿 / 创意 / 素材库」一键带入…"
@@ -785,7 +794,7 @@ export default function Paiban() {
                 ))}
               </div>
 
-              <div className="paiban-theme-scroller">
+              <div className="paiban-theme-scroller" ref={themeScrollerRef}>
                 {visibleThemes.map((t) => {
                   const isActive = t.id === paiban.themeId;
                   return (

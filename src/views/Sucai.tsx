@@ -371,10 +371,16 @@ export default function Sucai() {
                     <div className="finder-head"><span>名称</span><span>修改日期</span><span>大小</span><span>种类</span></div>
                     {files.map((file) => {
                       const excel = file.kind === 'x';
-                      const kindLabel = excel ? 'Microsoft Excel 工作表 (.xlsx)' : 'Word 文档 (.docx)';
+                      const isHtml = file.kind === 'h';
+                      const kindLabel = excel
+                        ? 'Microsoft Excel 工作表 (.xlsx)'
+                        : isHtml
+                          ? '公众号排版网页 (.html)'
+                          : 'Word 文档 (.docx)';
+                      const badgeLetter = excel ? 'X' : isHtml ? 'H' : 'W';
                       return (
                         <button type="button" className="finder-row" key={file.localPath} onClick={() => void openFile(file)} title={`查看 ${file.name}`}>
-                          <span className="finder-name"><span className={`finder-file-icon ${file.kind}`}>{excel ? 'X' : 'W'}</span><span>{file.name}</span></span>
+                          <span className="finder-name"><span className={`finder-file-icon ${file.kind}`}>{badgeLetter}</span><span>{file.name}</span></span>
                           <span>{modifiedText(file.modifiedAt)}</span><span>{sizeText(file.size)}</span><span title={kindLabel}>{kindLabel}</span>
                         </button>
                       );

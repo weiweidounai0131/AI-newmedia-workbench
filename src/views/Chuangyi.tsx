@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Checkbox, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Radio, RadioGroup, Textarea } from '@heroui/react';
-import { addCreativeTableRecord, clearCreativeTable, exportTextToLib, useApp, setCreative } from '../store/appStore';
+import { addCreativeTableRecord, clearCreativeTable, exportTextToLib, importToPaiban, useApp, setCreative } from '../store/appStore';
 import { api } from '../api/client';
 import { Icon } from '../icons';
 import { AiStreamBox } from '../motion';
@@ -190,7 +190,7 @@ export default function Chuangyi() {
           </div>
         </div>
         <div className="panel" style={{ marginTop: 16 }}>
-          <div className="panel-head"><h3><Icon name="pen" className="ic" size={18} /> 创意内容</h3><div className="spacer" /><Button size="sm" color="primary" isLoading={exporting} isDisabled={!hasOut || exporting} onPress={() => void exportToLibrary()}><Icon name="archive" className="ic" size={14} /> 导出到素材库</Button><Button size="sm" variant="bordered" className="topic-outline-button" isDisabled={!hasOut || exporting} onPress={() => void downloadWord()}><Icon name="file" className="ic" size={14} /> 导出 Word</Button></div>
+          <div className="panel-head"><h3><Icon name="pen" className="ic" size={18} /> 创意内容</h3><div className="spacer" /><Button size="sm" variant="bordered" className="topic-outline-button" isDisabled={!hasOut || generating} onPress={() => { importToPaiban({ title: creative.title || '创意文案', content: creative.out, sourceLabel: '来自创意模块' }); toast('已导入新媒体排版，可勾选配图并选择主题', 'success'); }}><Icon name="layout" className="ic" size={14} /> 导入去排版</Button><Button size="sm" color="primary" isLoading={exporting} isDisabled={!hasOut || exporting} onPress={() => void exportToLibrary()}><Icon name="archive" className="ic" size={14} /> 导出到素材库</Button><Button size="sm" variant="bordered" className="topic-outline-button" isDisabled={!hasOut || exporting} onPress={() => void downloadWord()}><Icon name="file" className="ic" size={14} /> 导出 Word</Button></div>
           <div className="panel-body">
             <AiStreamBox
               streaming={generating || optimizing}
@@ -210,7 +210,7 @@ export default function Chuangyi() {
       <div className="panel-body" style={{ paddingTop: 0 }}>
         <div className="finder-list creative-table-list">
           <div className="finder-head creative-table-head"><span>序列</span><span>稿件标题</span><span>热点名称</span><span>热点链接</span><span>改写后的文件</span></div>
-          {creativeTable.length ? creativeTable.map((item, index) => <div className="finder-row creative-table-row" key={item.id}><span>{index + 1}</span><span title={item.title}>{item.title}</span><span title={item.hotTitle}>{item.hotTitle}</span><span>{item.hotLink ? <a className="t-link" href={item.hotLink} target="_blank" rel="noreferrer">打开 ↗</a> : '—'}</span><span><a className="t-link" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%' }} onClick={() => void downloadWord(item.content, item.fileName)}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.fileName}</span><Icon name="download" className="ic" size={14} style={{ flexShrink: 0 }} /></a></span></div>) : <div className="sucai-empty"><Icon name="archive" className="ic" size={30} /><div>还没有创意记录 · 生成后点「导出到素材库」即可归档</div></div>}
+          {creativeTable.length ? creativeTable.map((item, index) => <div className="finder-row creative-table-row" key={item.id}><span>{index + 1}</span><span title={item.title}>{item.title}</span><span title={item.hotTitle}>{item.hotTitle}</span><span>{item.hotLink ? <a className="t-link" href={item.hotLink} target="_blank" rel="noreferrer">打开 ↗</a> : '—'}</span><span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}><a className="t-link" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }} onClick={() => void downloadWord(item.content, item.fileName)}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.fileName}</span><Icon name="download" className="ic" size={14} style={{ flexShrink: 0 }} /></a><a className="t-link" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }} onClick={() => { importToPaiban({ title: item.title, content: item.content, sourceLabel: `来自创意表 · ${item.title}` }); toast('已导入新媒体排版', 'success'); }}><Icon name="layout" className="ic" size={13} /> 去排版</a></span></div>) : <div className="sucai-empty"><Icon name="archive" className="ic" size={30} /><div>还没有创意记录 · 生成后点「导出到素材库」即可归档</div></div>}
         </div>
       </div>
     </div>}
