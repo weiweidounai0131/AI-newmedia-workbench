@@ -871,3 +871,159 @@ export async function copyWechatRichHtml(html: string, plainText: string): Promi
     document.body.removeChild(host);
   }
 }
+
+export interface ThemePromptGuide {
+  layoutType: string;
+  layoutLabel: string;
+  recommendedCards: string[];
+  summary: string;
+  promptText: string;
+}
+
+/**
+ * 为任意一套主题生成「主题骨架 × 语义卡片模板」联动排版指导：
+ * 既供前端向用户透明展示当前联动规则，也实时注入 Rust 后端 AI 排版 System Prompt。
+ */
+export function getThemePromptGuide(theme: WechatTheme): ThemePromptGuide {
+  const layout = theme.layout || 'standard';
+  const hasAutoH2Prefix = Boolean(theme.decor?.h2?.prefix_text);
+
+  let layoutLabel = '标准文章流';
+  let layoutRule =
+    '采用标准公众号长文结构：清晰的 `#` 主标题 + 2~5 个 `##` 二级小标题划分节奏，每段控制在 3~4 句内。';
+  let recommendedCards = ['重点提示 [!important]', '步骤卡 :::steps', '金句卡 :::quote', '文末寄语 :::byline'];
+
+  if (layout === 'card') {
+    layoutLabel = '模块化独立卡片流 (card)';
+    layoutRule =
+      '本主题为【独立卡片流】骨架：每个 `##` 二级标题及其下正文会被渲染引擎自动包裹成一张完整独立卡片！请将全文按逻辑拆分为 3~5 张核心卡片（每个 `##` 卡片篇幅精炼在 120~260 字，重点单一），开头一段作为导语卡，文末配 `:::byline` 收尾。卡片内部尽量简洁，只在最关键处点缀 1~2 个 Callout 或 `:::steps`/`:::stat`，避免卡片套娃过重。';
+    recommendedCards = ['独立 ## 章节卡片', '步骤卡 :::steps', '数据卡 :::stat', '贴士 [!tip]'];
+  } else if (layout === 'timeline') {
+    layoutLabel = '纵向时间轴叙事 (timeline)';
+    layoutRule =
+      '本主题为【时间轴】骨架：每个 `##` 二级标题左侧都会自动生成时间节点圆点与垂直连线！请按「步骤 / 阶段 / 事件演进」组织 3~6 个 `##` 节点（如「第一步：…」「阶段一：…」），每节紧凑推进，配合 `> [!tip]` 或 `:::steps` 强化实操感。';
+    recommendedCards = ['时间轴 ## 节点', '时间线 :::timeline', '步骤卡 :::steps', '贴士 [!tip]'];
+  } else if (layout === 'hero') {
+    layoutLabel = '杂志头图沉浸骨架 (hero)';
+    layoutRule =
+      '本主题为【Hero 杂志头图】骨架：首行 `#` 一级标题将渲染为高视觉权重封面头版！请打磨一句短促有张力的主标题，紧跟一个 `:::intro` 卷首导语框（2 句点题），正文注重留白与金句节奏，优先选用 `:::quote` 金句卡和 `> [!important]` 洞察卡。';
+    recommendedCards = ['卷首导语 :::intro', '金句卡 :::quote', '重点提示 [!important]', '文末寄语 :::byline'];
+  }
+
+  const extraRules: string[] = [];
+
+  if (theme.id === 'data-report') {
+    extraRules.push(
+      '【数据简报联动】本主题拥有高对比深蓝表头与琥珀色指标点缀，若原文出现数字、百分比、榜单或参数对比，优先提炼成 `:::stat` 数据指标卡或 Markdown 表格，并用 `> [!important]` 给出核心结论。',
+    );
+    recommendedCards = ['数据指标 :::stat', '对比表格', '重点结论 [!important]', '对比卡 :::compare'];
+  } else if (theme.id === 'interview') {
+    extraRules.push(
+      '【圆桌访谈联动】本主题专为对话与观点交锋设计，如文章含问答、采访或不同视角观点，优先使用 `:::dialogue[对话主题]` 气泡卡片与 `:::quote` 金句卡片。',
+    );
+    recommendedCards = ['对话气泡 :::dialogue', '金句卡 :::quote', '卷首导语 :::intro', '文末寄语 :::byline'];
+  } else if (theme.category === 'tech') {
+    extraRules.push(
+      '【科技产品联动】保持理性克制与清晰信息密度，操作教程类段落优先使用 `:::steps` 步骤卡，前后方案优劣对比使用 `:::compare` 对比卡，重要注意事项用 `> [!warning]` 或 `> [!tip]`。',
+    );
+  } else if (theme.category === 'editorial') {
+    extraRules.push(
+      '【报刊杂志联动】注重纸媒阅读质感与呼吸感：开篇可加 `:::intro` 导语，中段提炼 1~2 处 `:::quote` 精彩摘录，避免过多生硬表格或密集符号堆砌。',
+    );
+  } else if (theme.category === 'lifestyle') {
+    extraRules.push(
+      '【文艺活力联动】语言排版轻盈有温度，善用 `> [!tip]` 生活贴士、短段落与 `:::byline` 互动收尾引导读者留言点赞。',
+    );
+  }
+
+  if (hasAutoH2Prefix) {
+    extraRules.push(
+      '【自动编号避重】本主题渲染引擎会自动为每个 `##` 小标题生成序号徽章，因此 `##` 标题文字本身严禁再写「01.」「1、」「一、」等重复前缀！',
+    );
+  }
+
+  const promptText = [layoutRule, ...extraRules].join('\n');
+  const summary =
+    layout === 'card'
+      ? '每个 ## 章节自动成独立卡片，建议拆成 3~5 张精华卡'
+      : layout === 'timeline'
+        ? '每个 ## 自动带时间节点连线，最适合步骤攻略/历程复盘'
+        : layout === 'hero'
+          ? '# 主标题自动渲染为杂志头版，建议首段配 :::intro 导语'
+          : hasAutoH2Prefix
+            ? '## 标题自动带序号徽章（无需手动编号），优先提炼数据卡/表格'
+            : `契合「${theme.categoryLabel}」气质，推荐搭配 ${recommendedCards.slice(0, 3).join(' / ')}`;
+
+  return {
+    layoutType: layout,
+    layoutLabel,
+    recommendedCards,
+    summary,
+    promptText,
+  };
+}
+
+export interface ThemeRecommendation {
+  theme: WechatTheme;
+  reason: string;
+}
+
+/** 根据文稿内容特征，零延迟智能推荐 Top 3 最契合视觉主题 */
+export function recommendThemesForText(text: string): ThemeRecommendation[] {
+  const src = (text || '').trim();
+  const picks: { id: string; reason: string }[] = [];
+
+  if (!src) {
+    return [
+      { theme: getWechatTheme('bytedance'), reason: '通用科技干货首选' },
+      { theme: getWechatTheme('warm-card'), reason: '高颜值独立卡片流' },
+      { theme: getWechatTheme('kami-ink'), reason: '清爽耐读纸墨质感' },
+    ];
+  }
+
+  const hasSteps = /(第一步|第二步|第三步|步骤|攻略|教程|实操|三步|四步|五步|怎么|如何|方法)/i.test(src);
+  const hasStats = /(\d+%|\d+\s*(倍|万|亿|MB|GB|小时|分钟|元|块)|对比|数据|评测|榜单|实测)/i.test(src);
+  const hasDialogue = /(问[:：]|答[:：]|采访|访谈|对话|圆桌|他说|她说|提问)/.test(src);
+  const hasTech = /(AI|WiFi|路由器|光猫|代码|工具|软件|系统|模型|芯片|效率|产品|手机|电脑|开源)/i.test(src);
+  const hasStory = /(那天|晚上|其实|故事|回忆|情绪|生活|出差|旅行|咖啡|感悟|焦虑|治愈)/.test(src);
+
+  if (hasSteps) {
+    picks.push({ id: 'timeline-green', reason: '含实操步骤，时间轴节点最清晰' });
+    picks.push({ id: 'warm-card', reason: '分节独立卡片，手机端一步一卡' });
+  }
+  if (hasStats) {
+    picks.push({ id: 'data-report', reason: '含数据/对比信息，适配数据简报' });
+  }
+  if (hasDialogue) {
+    picks.push({ id: 'interview', reason: '含对话/问答视角，契合圆桌访谈' });
+  }
+  if (hasTech) {
+    picks.push({ id: 'sspai', reason: '数码/效率实用干货，少数派质感' });
+    picks.push({ id: 'bytedance', reason: '科技逻辑清晰，字节蓝清爽醒目' });
+    picks.push({ id: 'apple-gradient', reason: '苹果极简卡片，科技高级感' });
+  }
+  if (hasStory) {
+    picks.push({ id: 'kami-ink', reason: '带叙事生活感，纸墨排版耐读' });
+    picks.push({ id: 'warm-card', reason: '暖光卡片柔和亲切，适合种草分享' });
+    picks.push({ id: 'zen-minimal', reason: '极简留白头版，杂志故事感' });
+  }
+
+  // 兜底补满 3 套且去重
+  for (const fallback of [
+    { id: 'warm-card', reason: '通用高质感卡片流' },
+    { id: 'bytedance', reason: '结构清晰，通用万金油' },
+    { id: 'notion-doc', reason: '极简文档，清爽不出错' },
+  ]) {
+    picks.push(fallback);
+  }
+
+  const seen = new Set<string>();
+  const result: ThemeRecommendation[] = [];
+  for (const item of picks) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    result.push({ theme: getWechatTheme(item.id), reason: item.reason });
+    if (result.length >= 3) break;
+  }
+  return result;
+}

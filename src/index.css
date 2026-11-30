@@ -1223,30 +1223,95 @@ section[role="dialog"] footer{display:flex;align-items:center}
   border-color:var(--accent);background:var(--accent-weak);color:var(--accent-ink);font-weight:600;
 }
 .paiban-stage{
-  background:var(--surface-2);padding:20px 16px;
-  min-height:560px;max-height:700px;overflow-y:auto;
-  display:flex;flex-direction:column;align-items:center;gap:12px;
+  background:var(--surface-2);padding:18px 16px 28px;
+  height:clamp(540px,calc(100vh - 285px),780px);
+  overflow-y:auto;overflow-x:hidden;
+  overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;
+  display:block;
 }
 .paiban-stage.is-dark{background:#0f1014;}
-.paiban-streaming-banner{
-  display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;
-  color:var(--accent-ink);background:var(--surface);border:1px solid var(--accent-line);
-  padding:6px 14px;border-radius:999px;box-shadow:var(--shadow-sm);
+.paiban-streaming-bar{
+  display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;
+  color:var(--accent-ink);background:var(--accent-weak);
+  border-bottom:1px solid var(--accent-line);
+  padding:8px 14px;
 }
+.paiban-streaming-bar > span{flex:1;min-width:0;}
+.paiban-theme-link-tip{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  font-size:12px;color:var(--text-2);
+}
+.paiban-link-btn{
+  border:0;background:transparent;color:var(--accent);font-size:12px;font-weight:600;
+  cursor:pointer;padding:2px 6px;border-radius:6px;flex-shrink:0;
+}
+.paiban-link-btn:hover{background:var(--accent-weak);}
+.paiban-recommend-row{
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px;
+}
+.paiban-recommend-label{
+  display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;
+  color:var(--accent-ink);margin-right:2px;
+}
+.paiban-recommend-chip{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:3px 9px;border-radius:999px;border:1px solid var(--border);
+  background:var(--surface-2);color:var(--text-2);font-size:11.5px;cursor:pointer;
+  transition:all .15s;max-width:100%;
+}
+.paiban-recommend-chip i{
+  width:7px;height:7px;border-radius:999px;display:inline-block;flex-shrink:0;
+}
+.paiban-recommend-chip em{
+  font-style:normal;color:var(--text-3);font-size:11px;
+  max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.paiban-recommend-chip:hover{border-color:var(--accent-line);color:var(--text);}
+.paiban-recommend-chip.active{
+  border-color:var(--accent);background:var(--accent-weak);color:var(--accent-ink);font-weight:600;
+}
+.paiban-recommend-chip.active em{color:var(--accent-ink);opacity:0.85;}
 .paiban-canvas-shell{
-  width:100%;border-radius:16px;overflow:hidden;
+  width:100%;height:auto;margin:0 auto;border-radius:16px;overflow:clip;
   box-shadow:0 14px 40px rgba(15,23,42,0.12);border:1px solid var(--border);
   background:#fff;transition:max-width .22s ease;
 }
 .paiban-canvas-shell.mobile{max-width:414px;}
 .paiban-canvas-shell.desktop{max-width:677px;}
 .paiban-phone-bar{
+  position:sticky;top:0;z-index:2;
   display:flex;align-items:center;justify-content:space-between;
   padding:8px 16px;font-size:12px;color:#4b5563;
   background:#f8fafc;border-bottom:1px solid #eef0f3;
 }
 .paiban-phone-bar.is-dark{
   background:#1f2024;color:#d4d4d8;border-bottom-color:#2c2d33;
+}
+.paiban-info-callout{
+  padding:12px 14px;border-radius:10px;
+  background:var(--accent-weak);border:1px solid var(--accent-line);
+  font-size:13px;line-height:1.65;color:var(--text);
+}
+.paiban-info-callout p{margin:6px 0 0;color:var(--text-2);}
+.paiban-recommended-cards{
+  display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;
+}
+.paiban-card-tag{
+  font-size:11.5px;padding:3px 9px;border-radius:999px;
+  background:var(--surface-2);border:1px solid var(--border);color:var(--text-2);font-weight:500;
+}
+.paiban-prompt-pre{
+  margin:0;padding:12px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);
+  font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:var(--text-2);
+  font-family:inherit;
+}
+.paiban-info-list{
+  margin:0;padding-left:18px;font-size:12.5px;line-height:1.75;color:var(--text-2);
+}
+.paiban-info-list code{
+  font-family:var(--mono);font-size:11.5px;padding:1px 5px;border-radius:4px;
+  background:var(--surface-2);border:1px solid var(--border);color:var(--accent-ink);
 }
 .paiban-canvas-body{
   width:100%;

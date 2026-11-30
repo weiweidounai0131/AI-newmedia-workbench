@@ -312,11 +312,22 @@ export const api = {
     content: string;
     title?: string;
     mode?: 'preserve' | 'polish';
+    themeId?: string;
     themeName?: string;
     themeDesc?: string;
+    themeLayout?: string;
+    themeGuide?: string;
     instruction?: string;
     images?: { id: string; name: string; caption?: string }[];
   }) => tauriInvoke<{ out?: string; model?: string; error?: string }>('paiban_format', { req: body }),
+  paibanOptimize: (body: {
+    markdown: string;
+    hint: string;
+    themeName?: string;
+    themeLayout?: string;
+    themeGuide?: string;
+    images?: { id: string; name: string; caption?: string }[];
+  }) => tauriInvoke<{ out?: string; model?: string; error?: string }>('paiban_optimize', { req: body }),
   chutu: (body: any) => {
     const rawRefs = Array.isArray(body?.refImgs)
       ? body.refImgs

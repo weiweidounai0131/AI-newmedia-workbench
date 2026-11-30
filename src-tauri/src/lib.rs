@@ -51,6 +51,7 @@ pub fn run() {
             commands::ai::chutu_generate,
             commands::ai::chutu_providers,
             commands::ai::paiban_format,
+            commands::ai::paiban_optimize,
             // 热榜内容
             commands::content::get_hot_ranks,
             commands::content::get_hot_rank_by_platform,

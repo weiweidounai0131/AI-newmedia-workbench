@@ -478,35 +478,137 @@ pub struct AiStreamEvent {
     pub done: bool,
 }
 
-fn extract_sse_delta(protocol: ProviderProtocol, data_str: &str) -> Option<String> {
-    let val: Value = serde_json::from_str(data_str).ok()?;
+struct SseFrameOutcome {
+    delta: Option<String>,
+    /// 明确的流结束事件（如 [DONE]、response.completed、message_stop）
+    stream_done: bool,
+    /// OpenAI Chat Completions 等发出了 finish_reason，通常紧跟 [DONE] 或直接结束
+    finish_signaled: bool,
+    /// 若流式过程未产出 delta，结束帧里可能携带完整文本（如 Responses API）
+    fallback_full: Option<String>,
+}
+
+fn parse_sse_frame(protocol: ProviderProtocol, data_str: &str) -> SseFrameOutcome {
+    if data_str == "[DONE]" {
+        return SseFrameOutcome {
+            delta: None,
+            stream_done: true,
+            finish_signaled: true,
+            fallback_full: None,
+        };
+    }
+    let Ok(val) = serde_json::from_str::<Value>(data_str) else {
+        return SseFrameOutcome {
+            delta: None,
+            stream_done: false,
+            finish_signaled: false,
+            fallback_full: None,
+        };
+    };
     match protocol {
-        ProviderProtocol::OpenaiChatCompletions => val
-            .pointer("/choices/0/delta/content")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(str::to_string),
+        ProviderProtocol::OpenaiChatCompletions => {
+            let delta = val
+                .pointer("/choices/0/delta/content")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let finish_signaled = val
+                .pointer("/choices/0/finish_reason")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.is_empty())
+                .unwrap_or(false);
+            SseFrameOutcome {
+                delta,
+                stream_done: false,
+                finish_signaled,
+                fallback_full: None,
+            }
+        }
         ProviderProtocol::OpenaiResponses => {
-            if val.get("type").and_then(|v| v.as_str()) == Some("response.output_text.delta") {
-                val.get("delta")
+            let ev_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            if ev_type == "response.output_text.delta" {
+                let delta = val
+                    .get("delta")
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
-                    .map(str::to_string)
+                    .map(str::to_string);
+                SseFrameOutcome {
+                    delta,
+                    stream_done: false,
+                    finish_signaled: false,
+                    fallback_full: None,
+                }
+            } else if matches!(
+                ev_type,
+                "response.completed" | "response.done" | "response.incomplete" | "response.failed"
+            ) {
+                let fallback_full = val
+                    .get("response")
+                    .map(extract_responses_text)
+                    .filter(|s| !s.trim().is_empty());
+                SseFrameOutcome {
+                    delta: None,
+                    stream_done: true,
+                    finish_signaled: true,
+                    fallback_full,
+                }
             } else {
-                None
+                SseFrameOutcome {
+                    delta: None,
+                    stream_done: false,
+                    finish_signaled: false,
+                    fallback_full: None,
+                }
             }
         }
         ProviderProtocol::AnthropicMessages => {
-            if val.get("type").and_then(|v| v.as_str()) == Some("content_block_delta") {
-                val.pointer("/delta/text")
+            let ev_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            if ev_type == "content_block_delta" {
+                let delta = val
+                    .pointer("/delta/text")
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
-                    .map(str::to_string)
+                    .map(str::to_string);
+                SseFrameOutcome {
+                    delta,
+                    stream_done: false,
+                    finish_signaled: false,
+                    fallback_full: None,
+                }
+            } else if ev_type == "message_stop" {
+                SseFrameOutcome {
+                    delta: None,
+                    stream_done: true,
+                    finish_signaled: true,
+                    fallback_full: None,
+                }
+            } else if ev_type == "message_delta" {
+                let finish_signaled = val
+                    .pointer("/delta/stop_reason")
+                    .and_then(|v| v.as_str())
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false);
+                SseFrameOutcome {
+                    delta: None,
+                    stream_done: false,
+                    finish_signaled,
+                    fallback_full: None,
+                }
             } else {
-                None
+                SseFrameOutcome {
+                    delta: None,
+                    stream_done: false,
+                    finish_signaled: false,
+                    fallback_full: None,
+                }
             }
         }
-        ProviderProtocol::GeminiNative => None,
+        ProviderProtocol::GeminiNative => SseFrameOutcome {
+            delta: None,
+            stream_done: false,
+            finish_signaled: false,
+            fallback_full: None,
+        },
     }
 }
 
@@ -638,13 +740,37 @@ pub async fn generate_text_stream(
     let mut full_text = String::new();
     let mut raw_buf = String::new();
     let mut raw_all = String::new();
+    let mut saw_finish_signal = false;
 
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("读取 AI 流式数据中断：{e}"))?
-    {
-        let piece = String::from_utf8_lossy(&chunk);
+    'stream: loop {
+        // 首字前容忍 75s（慢思考模型）；已有输出后空闲 18s 或收到 finish_reason 后 1.5s 即自动收尾，
+        // 彻底避免部分中转站发完正文后保持 Keep-Alive 不关闭 TCP 导致前端永远转圈卡死。
+        let idle_secs = if saw_finish_signal {
+            Duration::from_millis(1500)
+        } else if !full_text.is_empty() {
+            Duration::from_secs(18)
+        } else {
+            Duration::from_secs(75)
+        };
+
+        let next_chunk = match tokio::time::timeout(idle_secs, resp.chunk()).await {
+            Ok(Ok(Some(c))) => c,
+            Ok(Ok(None)) => break 'stream,
+            Ok(Err(e)) => {
+                if !full_text.trim().is_empty() {
+                    break 'stream;
+                }
+                return Err(format!("读取 AI 流式数据中断：{e}"));
+            }
+            Err(_) => {
+                if !full_text.trim().is_empty() {
+                    break 'stream;
+                }
+                return Err("AI 首字响应超时，请稍后重试或切换模型".into());
+            }
+        };
+
+        let piece = String::from_utf8_lossy(&next_chunk);
         raw_buf.push_str(&piece);
         if raw_all.len() < 128 * 1024 {
             raw_all.push_str(&piece);
@@ -653,12 +779,20 @@ pub async fn generate_text_stream(
         while let Some(pos) = raw_buf.find('\n') {
             let line = raw_buf[..pos].trim().to_string();
             raw_buf.drain(..=pos);
+            if line == "event: message_stop" || line == "event: response.completed" {
+                saw_finish_signal = true;
+                if !full_text.is_empty() {
+                    break 'stream;
+                }
+                continue;
+            }
             if let Some(data) = line.strip_prefix("data:") {
                 let data = data.trim();
-                if data.is_empty() || data == "[DONE]" {
+                if data.is_empty() {
                     continue;
                 }
-                if let Some(delta) = extract_sse_delta(snapshot.provider.protocol, data) {
+                let outcome = parse_sse_frame(snapshot.provider.protocol, data);
+                if let Some(delta) = outcome.delta {
                     full_text.push_str(&delta);
                     let _ = app.emit(
                         "ai-stream",
@@ -668,6 +802,33 @@ pub async fn generate_text_stream(
                             done: false,
                         },
                     );
+                }
+                if full_text.trim().is_empty() {
+                    if let Some(fb) = outcome.fallback_full {
+                        full_text = fb;
+                    }
+                }
+                if outcome.finish_signaled {
+                    saw_finish_signal = true;
+                }
+                if outcome.stream_done {
+                    break 'stream;
+                }
+            }
+        }
+    }
+
+    // 处理末尾未带换行符的最后一行 data:
+    let tail = raw_buf.trim();
+    if let Some(data) = tail.strip_prefix("data:") {
+        let data = data.trim();
+        if !data.is_empty() {
+            let outcome = parse_sse_frame(snapshot.provider.protocol, data);
+            if let Some(delta) = outcome.delta {
+                full_text.push_str(&delta);
+            } else if full_text.trim().is_empty() {
+                if let Some(fb) = outcome.fallback_full {
+                    full_text = fb;
                 }
             }
         }
