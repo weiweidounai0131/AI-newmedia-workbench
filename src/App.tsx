@@ -4,6 +4,7 @@ import { Icon } from './icons';
 import { api } from './api/client';
 import { ActivePill, PageTransition, TechSplash, shouldShowDailySplash } from './motion';
 import { FirstRunWizard, hasCompletedOnboarding } from './components/FirstRunWizard';
+import { UpdateModal, isUpdateReminderMuted, type OpenUpdateModalDetail } from './components/UpdateModal';
 import Home from './views/Home';
 import Rili from './views/Rili';
 import Xuanti from './views/Xuanti';
@@ -14,7 +15,6 @@ import Chutu from './views/Chutu';
 import Paiban from './views/Paiban';
 import Sucai from './views/Sucai';
 import Settings from './views/Settings';
-import { useToastMsg } from './lib/ui';
 import appIcon from './assets/app-icon.png';
 
 const NAV = [
@@ -81,11 +81,14 @@ export default function App() {
   const view = useApp((s) => s.view);
   const theme = useApp((s) => s.theme);
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
-  const toast = useToastMsg();
   const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowDailySplash());
   const [splashKey, setSplashKey] = useState(0);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [appVersion, setAppVersion] = useState('');
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [pendingAutoUpdateOpen, setPendingAutoUpdateOpen] = useState(false);
+  const [updateMeta, setUpdateMeta] = useState<{ version?: string; notes?: string }>({});
   const settings = useApp((s) => s.settings);
   const [connection, setConnection] = useState<{ system: 'checking' | 'online' | 'offline'; douyin: boolean | null; xhs: boolean | null }>({
     system: 'checking',
@@ -93,7 +96,7 @@ export default function App() {
     xhs: null,
   });
 
-  // 支持从设置页随时手动重播开屏动画与首次引导向导
+  // 支持从设置页随时手动重播开屏动画、首次引导向导与打开更新弹窗
   useEffect(() => {
     const onReplay = () => {
       setSplashKey((k) => k + 1);
@@ -102,11 +105,22 @@ export default function App() {
     const onOpenOnboarding = () => {
       setOnboardingOpen(true);
     };
+    const onOpenUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenUpdateModalDetail | undefined>).detail;
+      if (detail?.currentVersion) setAppVersion(detail.currentVersion);
+      if (detail?.version || detail?.notes !== undefined) {
+        setUpdateMeta({ version: detail.version, notes: detail.notes });
+      }
+      setPendingAutoUpdateOpen(false);
+      setUpdateModalOpen(true);
+    };
     window.addEventListener('nmw:replay-splash', onReplay);
     window.addEventListener('nmw:open-onboarding', onOpenOnboarding);
+    window.addEventListener('nmw:open-update-modal', onOpenUpdate);
     return () => {
       window.removeEventListener('nmw:replay-splash', onReplay);
       window.removeEventListener('nmw:open-onboarding', onOpenOnboarding);
+      window.removeEventListener('nmw:open-update-modal', onOpenUpdate);
     };
   }, []);
 
@@ -118,6 +132,15 @@ export default function App() {
       setOnboardingOpen(true);
     }
   }, [showSplash, settingsLoaded, onboardingOpen, settings?.rootDir, settings?.xhsDownloadDir]);
+
+  // 自动更新弹窗避让开屏动画与首次引导向导，待它们结束后再弹出
+  useEffect(() => {
+    if (!pendingAutoUpdateOpen || showSplash || onboardingOpen) return;
+    setPendingAutoUpdateOpen(false);
+    if (!isUpdateReminderMuted()) {
+      setUpdateModalOpen(true);
+    }
+  }, [pendingAutoUpdateOpen, showSplash, onboardingOpen]);
 
   useEffect(() => {
     const el = document.documentElement;
@@ -155,13 +178,20 @@ export default function App() {
     void api.listLibrary().then((status) => {
       if (active) setLib(status.files);
     }).catch(() => {});
-    // 启动 6 秒后静默检查一次软件更新（仅在有新版本时温和提示，无更新或离线完全静默）
+    void api.getAppVersion().then((ver) => {
+      if (active && ver) setAppVersion(ver);
+    }).catch(() => {});
+    // 启动 6 秒后静默检查一次软件更新；若存在新版且用户未选「不再提醒」，则弹出全局更新弹窗
     const updateTimer = window.setTimeout(() => {
       void api
         .checkForUpdates()
         .then((res) => {
           if (active && res.ok && res.available && res.version) {
-            toast(`发现新版本 v${res.version}，可前往「设置 → 软件更新」一键升级`, 'primary');
+            if (res.currentVersion) setAppVersion(res.currentVersion);
+            setUpdateMeta({ version: res.version, notes: res.notes });
+            if (!isUpdateReminderMuted()) {
+              setPendingAutoUpdateOpen(true);
+            }
           }
         })
         .catch(() => {});
@@ -361,6 +391,14 @@ export default function App() {
       <FirstRunWizard
         isOpen={onboardingOpen && !showSplash}
         onClose={() => setOnboardingOpen(false)}
+      />
+
+      <UpdateModal
+        isOpen={updateModalOpen && !showSplash}
+        onClose={() => setUpdateModalOpen(false)}
+        currentVersion={appVersion}
+        initialVersion={updateMeta.version}
+        initialNotes={updateMeta.notes}
       />
     </div>
   );

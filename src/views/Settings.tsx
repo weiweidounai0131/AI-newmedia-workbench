@@ -5,6 +5,7 @@ import { api, type ProviderDraftRequest, type UpdateStatus } from '../api/client
 import { Icon } from '../icons';
 import { triggerReplaySplash } from '../motion';
 import { triggerOpenFirstRunWizard } from '../components/FirstRunWizard';
+import { isUpdateReminderMuted, setUpdateReminderMuted, triggerOpenUpdateModal } from '../components/UpdateModal';
 import { useToastMsg } from '../lib/ui';
 import appIcon from '../assets/app-icon.png';
 
@@ -55,8 +56,7 @@ export default function Settings() {
   const [runtime, setRuntime] = useState<Awaited<ReturnType<typeof api.runtimeStatus>> | null>(null);
   const [runtimeInstalling, setRuntimeInstalling] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [installingUpdate, setInstallingUpdate] = useState(false);
-  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateReminderMuted, setUpdateReminderMutedState] = useState<boolean>(() => isUpdateReminderMuted());
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ phase: 'idle', percent: 0 });
   const [appVersion, setAppVersion] = useState('');
   const [pendingDelete, setPendingDelete] = useState<{ cap: CapId; config: CapabilityModelConfigSummary } | null>(null);
@@ -74,7 +74,14 @@ export default function Settings() {
   useEffect(() => {
     let active = true;
     void api.getUpdateStatus().then((status) => { if (active) setUpdateStatus(status); });
-    return api.onUpdateStatus((status) => { if (active) setUpdateStatus(status); });
+    const unlisten = api.onUpdateStatus((status) => { if (active) setUpdateStatus(status); });
+    const onMutedChanged = () => setUpdateReminderMutedState(isUpdateReminderMuted());
+    window.addEventListener('nmw:update-remind-changed', onMutedChanged);
+    return () => {
+      active = false;
+      unlisten();
+      window.removeEventListener('nmw:update-remind-changed', onMutedChanged);
+    };
   }, []);
 
   useEffect(() => {
@@ -191,7 +198,11 @@ export default function Settings() {
         };
         toast(message[result.reason || 'failed'] || result.error || '检查更新失败，请稍后重试', result.reason === 'checking' ? 'warning' : 'danger');
       } else if (result.available && result.version) {
-        setUpdateModalOpen(true);
+        triggerOpenUpdateModal({
+          currentVersion: result.currentVersion || appVersion,
+          version: result.version,
+          notes: result.notes,
+        });
       } else {
         toast(`当前已是最新版本（v${result.currentVersion}）`, 'success');
       }
@@ -199,18 +210,6 @@ export default function Settings() {
       toast(e?.message || '检查更新失败，请稍后重试', 'danger');
     } finally {
       setCheckingUpdate(false);
-    }
-  }
-
-  async function installUpdateNow() {
-    if (installingUpdate) return;
-    setInstallingUpdate(true);
-    setUpdateModalOpen(false);
-    try {
-      await api.installUpdate();
-    } catch (e: any) {
-      toast(e?.message || '下载或安装更新失败，请稍后重试', 'danger');
-      setInstallingUpdate(false);
     }
   }
 
@@ -889,8 +888,30 @@ export default function Settings() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
               {updateStatus.phase === 'available' && updateStatus.version && (
-                <Button size="sm" color="primary" isLoading={installingUpdate} onPress={() => setUpdateModalOpen(true)}>
-                  立即升级 v{updateStatus.version}
+                <Button
+                  size="sm"
+                  color="primary"
+                  onPress={() =>
+                    triggerOpenUpdateModal({
+                      currentVersion: appVersion,
+                      version: updateStatus.version,
+                      notes: updateStatus.notes,
+                    })
+                  }
+                >
+                  查看并更新 v{updateStatus.version}
+                </Button>
+              )}
+              {updateReminderMuted && (
+                <Button
+                  size="sm"
+                  variant="light"
+                  onPress={() => {
+                    setUpdateReminderMuted(false);
+                    toast('已重新开启自动更新弹窗提醒', 'success');
+                  }}
+                >
+                  恢复自动提醒
                 </Button>
               )}
               <Button
@@ -905,9 +926,14 @@ export default function Settings() {
               </Button>
             </div>
           </div>
+          {updateReminderMuted && (
+            <div className="tiny" style={{ color: 'var(--text-3)', marginTop: 4 }}>
+              你已关闭启动自动更新弹窗提醒（点击右侧「恢复自动提醒」可重新开启，手动点击「检查更新」不受影响）。
+            </div>
+          )}
           {updateStatus.phase === 'available' && updateStatus.version && (
             <div className="tiny" style={{ color: 'var(--accent)', marginTop: 4 }}>
-              发现新版本 v{updateStatus.version}，点击「立即升级」即可在应用内完成签名校验与自动安装。
+              发现新版本 v{updateStatus.version}，点击「查看并更新」查看更新内容并在应用内一键升级。
             </div>
           )}
           {updateStatus.phase === 'downloading' && (
@@ -1043,37 +1069,6 @@ export default function Settings() {
                   onPress={() => scrapeLogin(qrModal.platform)}
                 >
                   刷新二维码
-                </Button>
-              </ModalFooter>
-            </>
-          )}
-        </ModalContent>
-      </Modal>
-
-      {/* 发现新版本确认弹窗 */}
-      <Modal isOpen={updateModalOpen} onOpenChange={setUpdateModalOpen} size="md">
-        <ModalContent>
-          {(onClose) => (
-            <>
-              <ModalHeader>发现新版本 v{updateStatus.version || ''}</ModalHeader>
-              <ModalBody>
-                <div className="tiny" style={{ color: 'var(--text-3)' }}>
-                  当前版本：v{appVersion || '2.0.0'} → 最新版本：v{updateStatus.version || ''}
-                </div>
-                {updateStatus.notes ? (
-                  <div className="out-box" style={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 13 }}>
-                    {updateStatus.notes}
-                  </div>
-                ) : (
-                  <p style={{ margin: 0, lineHeight: 1.65 }}>
-                    安装包将通过 Ed25519 签名校验，下载完成后自动安装并重启工作台。
-                  </p>
-                )}
-              </ModalBody>
-              <ModalFooter>
-                <Button variant="light" onPress={onClose}>稍后再说</Button>
-                <Button color="primary" isLoading={installingUpdate} onPress={() => void installUpdateNow()}>
-                  立即下载并更新
                 </Button>
               </ModalFooter>
             </>
