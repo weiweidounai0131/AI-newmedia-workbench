@@ -123,16 +123,23 @@ pub fn build_cf_html(html_fragment: &str) -> String {
     )
 }
 
-/// 系统级原生富文本剪贴板写入（macOS NSPasteboard public.html / Windows CF_HTML），
-/// 彻底绕开 WKWebView 的 ClipboardItem / execCommand 样式剥离问题，确保微信公众号后台直接粘贴完整富文本。
+/// 系统级原生富文本剪贴板写入（macOS NSPasteboard public.html + RTFD + RTF / Windows CF_HTML），
+/// 彻底绕开 WKWebView 的 ClipboardItem / execCommand 样式剥离问题，确保微信公众号后台、飞书、Word、备忘录等直接粘贴完整富文本与图片。
 #[tauri::command]
-pub fn copy_rich_html(html: String, plain_text: String) -> Result<(), String> {
+pub async fn copy_rich_html(html: String, plain_text: String) -> Result<(), String> {
     if html.trim().is_empty() && plain_text.trim().is_empty() {
         return Err("复制内容不能为空".into());
     }
+    tokio::task::spawn_blocking(move || copy_rich_html_blocking(html, plain_text))
+        .await
+        .map_err(|e| format!("剪贴板任务异常：{e}"))?
+}
+
+fn copy_rich_html_blocking(html: String, plain_text: String) -> Result<(), String> {
     let wrapped_html = format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><!--StartFragment-->{html}<!--EndFragment--></body></html>"
     );
+    let img_count = html.matches("<img").count();
 
     #[cfg(target_os = "macos")]
     {
@@ -155,6 +162,24 @@ function run(argv) {
   pb.clearContents;
   if (htmlData && !htmlData.isNil()) {
     pb.setDataForType(htmlData, $.NSPasteboardTypeHTML);
+    try {
+      var opts = $.NSDictionary.dictionaryWithObjectsForKeys(
+        $([$.NSHTMLTextDocumentType, $($.NSUTF8StringEncoding)]),
+        $([$.NSDocumentTypeDocumentAttribute, $.NSCharacterEncodingDocumentAttribute])
+      );
+      var attrStr = $.NSAttributedString.alloc.initWithDataOptionsDocumentAttributesError(htmlData, opts, null, null);
+      if (attrStr && !attrStr.isNil()) {
+        var rng = $.NSMakeRange(0, attrStr.length);
+        var rtfdData = attrStr.RTFDFromRangeDocumentAttributes(rng, $({}));
+        if (rtfdData && !rtfdData.isNil()) {
+          pb.setDataForType(rtfdData, $.NSPasteboardTypeRTFD);
+        }
+        var rtfData = attrStr.RTFFromRangeDocumentAttributes(rng, $({}));
+        if (rtfData && !rtfData.isNil()) {
+          pb.setDataForType(rtfData, $.NSPasteboardTypeRTF);
+        }
+      }
+    } catch (e) {}
   }
   if (plainStr && !plainStr.isNil()) {
     pb.setStringForType(plainStr, $.NSPasteboardTypeString);
@@ -179,8 +204,13 @@ function run(argv) {
         let out = output.map_err(|e| format!("调用 macOS 剪贴板失败：{e}"))?;
         if !out.status.success() {
             let err_msg = String::from_utf8_lossy(&out.stderr);
+            crate::core::logger::error("clipboard", format!("macos copy_rich_html failed: {}", err_msg.trim()));
             return Err(format!("写入 macOS 富文本剪贴板失败：{}", err_msg.trim()));
         }
+        crate::core::logger::info(
+            "clipboard",
+            format!("macos copy_rich_html ok html_bytes={} plain_bytes={} imgs={}", wrapped_html.len(), plain_text.len(), img_count),
+        );
         Ok(())
     }
 
@@ -228,14 +258,19 @@ $obj.SetData([System.Windows.Forms.DataFormats]::UnicodeText, $txt)
         let out = output.map_err(|e| format!("调用 Windows 剪贴板失败：{e}"))?;
         if !out.status.success() {
             let err_msg = String::from_utf8_lossy(&out.stderr);
+            crate::core::logger::error("clipboard", format!("windows copy_rich_html failed: {}", err_msg.trim()));
             return Err(format!("写入 Windows 富文本剪贴板失败：{}", err_msg.trim()));
         }
+        crate::core::logger::info(
+            "clipboard",
+            format!("windows copy_rich_html ok html_bytes={} plain_bytes={} imgs={}", cf_html.len(), plain_text.len(), img_count),
+        );
         Ok(())
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = wrapped_html;
+        let _ = (wrapped_html, img_count);
         Err("当前平台不支持原生 HTML 剪贴板".into())
     }
 }

@@ -1053,7 +1053,10 @@ export default function Paiban() {
     }
     const ok = await copyWechatRichHtml(rendered.html, rendered.plainText);
     if (ok) {
-      toast('已复制公众号富文本，去微信公众号后台粘贴即可', 'success');
+      toast(
+        `已复制公众号富文本（含样式${rendered.imageCount > 0 ? `与 ${rendered.imageCount} 张图` : ''}），请直接粘贴到公众号后台、飞书、Word 或备忘录`,
+        'success',
+      );
     } else {
       toast('剪贴板写入失败，可尝试「导出 HTML」后复制', 'warning');
     }

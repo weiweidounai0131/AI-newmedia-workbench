@@ -4,6 +4,7 @@
  * https://github.com/xiaohuailabs/xiaohu-wechat-format (MIT License)
  */
 import themesPayload from '../data/wechatThemes.json';
+import { isTauriRuntime, tauriInvoke } from '../api/tauriBridge';
 
 export type CssPropMap = Record<string, string | number | undefined>;
 
@@ -1127,8 +1128,13 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
     .replace(/```[\s\S]*?```/g, '')
     .replace(/:::\w*(?:\[[^\]]*\])?/g, '')
     .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
-    .replace(/[#>*_`~-]/g, '')
-    .replace(/\s+/g, ' ')
+    .replace(/^\s*>\s*\[!(?:note|tip|warning|info|important|caution|danger|success)\]\s*/gim, '')
+    .replace(/<\/?(?:span|u|s|del|b|strong|i|em|p|br|section|div)[^>]*>/gi, '')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 
   return {
@@ -1167,17 +1173,16 @@ export function buildStandaloneWechatHtml(
 </html>`;
 }
 
-/** 一键写入系统富文本剪贴板（Tauri 优先走原生 NSPasteboard public.html / CF_HTML），支持直接 Cmd+V / Ctrl+V 粘贴到微信公众号编辑器 */
+/** 一键写入系统富文本剪贴板（Tauri 优先走原生 NSPasteboard public.html+RTFD+RTF / Windows CF_HTML），支持直接 Cmd+V / Ctrl+V 粘贴到微信公众号编辑器、飞书、Word、备忘录 */
 export async function copyWechatRichHtml(html: string, plainText: string): Promise<boolean> {
-  // 1. Tauri 桌面端优先调用系统原生剪贴板，100% 写入 public.html / CF_HTML 真富文本
-  try {
-    const { isTauriRuntime, tauriInvoke } = await import('../api/tauriBridge');
-    if (isTauriRuntime()) {
+  // 1. Tauri 桌面端优先调用系统原生剪贴板，100% 写入真富文本与内嵌图片
+  if (isTauriRuntime()) {
+    try {
       await tauriInvoke('copy_rich_html', { html, plainText: plainText || ' ' });
       return true;
+    } catch {
+      // 失败时回退到 Web 剪贴板 API
     }
-  } catch {
-    // 失败时回退到 Web 剪贴板 API
   }
 
   try {
