@@ -174,7 +174,9 @@ jobs:
           const macSig = fs.readFileSync(macSigFile, 'utf8').trim();
           const winSig = fs.readFileSync(winSigFile, 'utf8').trim();
 
-          const notes = `AI新媒体工作台 v${ver}：Rust + Tauri 2 原生重构版，支持国内优先三源自动更新（阿里云 OSS → Cloudflare R2 → GitHub Releases）。`;
+          const notes = fs.existsSync('RELEASE_NOTES.md')
+            ? fs.readFileSync('RELEASE_NOTES.md', 'utf8').trim()
+            : `AI新媒体工作台 v${ver}：Rust + Tauri 2 原生重构版，支持国内优先三源自动更新（阿里云 OSS → Cloudflare R2 → GitHub Releases）。`;
 
           const makeManifest = (baseUrl) => {
             const cleanBase = baseUrl.replace(/\/+$/, '');
@@ -285,9 +287,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: AI新媒体工作台 ${{ github.ref_name }}
+          body_path: RELEASE_NOTES.md
           files: |
             dist-upload/*.dmg
             dist-upload/*.tar.gz
             dist-upload/*.exe
             dist-upload/latest.json
-          generate_release_notes: true
+          generate_release_notes: false

@@ -161,7 +161,7 @@ export const api = {
     if (!isTauriRuntime()) {
       return {
         ok: true,
-        appVersion: '2.0.2 (Web 预览)',
+        appVersion: '3.0.0 (Web 预览)',
         os: 'browser',
         arch: 'web',
         dataDir: '浏览器预览模式',
@@ -391,7 +391,7 @@ export const api = {
 
   checkForUpdates: async (): Promise<CheckUpdateResp> => {
     if (!isTauriRuntime()) {
-      return { ok: false, available: false, currentVersion: '2.0.0', reason: 'not-packaged' };
+      return { ok: false, available: false, currentVersion: '3.0.0', reason: 'not-packaged' };
     }
     return tauriInvoke<CheckUpdateResp>('check_for_updates');
   },
