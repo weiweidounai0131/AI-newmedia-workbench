@@ -162,7 +162,6 @@ export default function Paiban() {
   const [editorTab, setEditorTab] = useState<'source' | 'markdown'>(
     paiban.formattedMd && paiban.formattedMd !== paiban.sourceText ? 'markdown' : 'source',
   );
-  const [themeGroup, setThemeGroup] = useState<string>('all');
   const [assetFilter, setAssetFilter] = useState<'all' | 'library' | 'upload'>('all');
   const [libThumbMap, setLibThumbMap] = useState<Record<string, string>>({});
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -180,7 +179,6 @@ export default function Paiban() {
     source: [0, 0],
     markdown: [0, 0],
   });
-  const themeScrollerRef = useRef<HTMLDivElement | null>(null);
   const activeReqIdRef = useRef(0);
   const streamDraftRef = useRef('');
   const autoAppliedSourceRef = useRef('');
@@ -237,25 +235,17 @@ export default function Paiban() {
     };
   }, []);
 
-  // 主题切换时自动将高亮胶囊滚动至可视区
-  useEffect(() => {
-    const scroller = themeScrollerRef.current;
-    if (!scroller) return;
-    const activeBtn = scroller.querySelector<HTMLButtonElement>('.paiban-theme-pill.active');
-    activeBtn?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
-  }, [paiban.themeId, themeGroup]);
-
-  // 新导入文稿时自动切换至「契合推荐」第一套主题（用户仍可随时手动改选）
+  // 新导入文稿时自动切换至「契合推荐」第一套主题（用户仍可随时手动改选或选 AI 自由设计）
   useEffect(() => {
     const src = paiban.sourceText.trim();
     if (!src || src === autoAppliedSourceRef.current) return;
-    if (paiban.customOverride) return;
+    if (paiban.styleSource === 'free') return;
     autoAppliedSourceRef.current = src;
     const top = recommendThemesForText(src)[0];
     if (top && top.theme.id !== paiban.themeId) {
-      setPaiban({ themeId: top.theme.id });
+      setPaiban({ themeId: top.theme.id, customOverride: null });
     }
-  }, [paiban.sourceText, paiban.customOverride, paiban.themeId]);
+  }, [paiban.sourceText, paiban.styleSource, paiban.themeId]);
 
   // 配图资产池：仅包含本地素材库图片 + 本地上传图片（不包含出图）
   const allAssets = useMemo<PickerImageAsset[]>(() => {
@@ -307,11 +297,6 @@ export default function Paiban() {
     [paiban.selectedAssetIds, allAssets],
   );
 
-  const visibleThemes = useMemo(
-    () => (themeGroup === 'all' ? WECHAT_THEMES : WECHAT_THEMES.filter((t) => t.category === themeGroup)),
-    [themeGroup],
-  );
-
   const activeTheme = useMemo(
     () => resolveEffectiveTheme(paiban.themeId, paiban.customOverride),
     [paiban.themeId, paiban.customOverride],
@@ -320,6 +305,12 @@ export default function Paiban() {
   const recommendedThemes = useMemo(
     () => recommendThemesForText(paiban.sourceText || paiban.formattedMd),
     [paiban.sourceText, paiban.formattedMd],
+  );
+  const selectedIsOutsideRecommended = useMemo(
+    () =>
+      paiban.styleSource === 'theme' &&
+      !recommendedThemes.some((r) => r.theme.id === paiban.themeId),
+    [paiban.styleSource, paiban.themeId, recommendedThemes],
   );
 
   const activeMarkdown = paiban.generating
@@ -351,7 +342,11 @@ export default function Paiban() {
   );
 
   function selectTheme(id: string) {
-    setPaiban({ themeId: id, customOverride: null });
+    setPaiban({ themeId: id, styleSource: 'theme', customOverride: null });
+  }
+
+  function selectFreeDesignStyle() {
+    setPaiban({ styleSource: 'free' });
   }
 
   function rememberCursor(tab: 'source' | 'markdown', el: HTMLTextAreaElement) {
@@ -848,7 +843,66 @@ export default function Paiban() {
                   placeholder="粘贴公众号 / 自媒体正文，或点左上角导入文稿；可在光标处点「插入图片」批量插入素材库或本地图片…"
                 />
 
-                {/* 原始文稿底部操作区：原稿保真/轻润色 + AI 智能排版 + AI 自由设计 */}
+                {/* 风格选择模块：契合推荐 / 选择更多（全部38套） / AI 自由设计 */}
+                <div className="paiban-style-picker">
+                  <div className="paiban-style-head">
+                    <span className="paiban-style-title">
+                      <Icon name="spark" className="ic" size={13} /> 排版风格
+                    </span>
+                    <div className="paiban-style-head-actions">
+                      <button
+                        type="button"
+                        className="paiban-style-action-btn"
+                        disabled={paiban.generating}
+                        onClick={() => setGalleryModalOpen(true)}
+                      >
+                        <Icon name="layers" className="ic" size={12} /> 选择更多
+                      </button>
+                      <button
+                        type="button"
+                        className={`paiban-style-action-btn free-btn ${paiban.styleSource === 'free' ? 'active' : ''}`}
+                        disabled={paiban.generating}
+                        onClick={selectFreeDesignStyle}
+                        title="不套用固定模板，由 AI 根据文章内容自由组合配色、版式与语义容器"
+                      >
+                        <Icon name="wand" className="ic" size={12} /> AI 自由设计
+                      </button>
+                    </div>
+                  </div>
+                  <div className="paiban-style-chips">
+                    {selectedIsOutsideRecommended && (
+                      <button
+                        type="button"
+                        className="paiban-recommend-chip active"
+                        title={activeTheme.description}
+                        onClick={() => setGalleryModalOpen(true)}
+                      >
+                        <i style={{ background: activeTheme.colors.accent }} />
+                        <span>{activeTheme.name}</span>
+                        <em>自选主题</em>
+                      </button>
+                    )}
+                    {recommendedThemes.map((rec) => {
+                      const isActive = paiban.styleSource === 'theme' && rec.theme.id === paiban.themeId;
+                      return (
+                        <button
+                          key={rec.theme.id}
+                          type="button"
+                          className={`paiban-recommend-chip ${isActive ? 'active' : ''}`}
+                          title={rec.reason}
+                          disabled={paiban.generating}
+                          onClick={() => selectTheme(rec.theme.id)}
+                        >
+                          <i style={{ background: rec.theme.colors.accent }} />
+                          <span>{rec.theme.name}</span>
+                          <em>{rec.reason}</em>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 原始文稿底部操作区：原稿保真/轻润色 + AI 智能排版 */}
                 <div className="paiban-ai-bar">
                   <div className="paiban-ai-row">
                     <div className="paiban-mode-switch" role="group" aria-label="排版模式">
@@ -877,31 +931,29 @@ export default function Paiban() {
                     />
                   </div>
                   <div className="paiban-ai-actions">
+                    <span className="paiban-selected-style-hint">
+                      {paiban.styleSource === 'free' ? (
+                        <>
+                          <Icon name="wand" className="ic" size={12} /> 当前风格：<b>AI 自由设计</b>
+                        </>
+                      ) : (
+                        <>
+                          <i style={{ background: activeTheme.colors.accent }} /> 当前风格：<b>{activeTheme.name}</b>
+                        </>
+                      )}
+                    </span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       {paiban.generating && (
                         <Button size="sm" variant="flat" color="warning" onPress={stopAndAcceptCurrent}>
                           停止并采用
                         </Button>
                       )}
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <Button
-                        size="sm"
-                        variant="bordered"
-                        className="topic-outline-button"
-                        isLoading={paiban.generating && generatingKind === 'free'}
-                        isDisabled={paiban.generating || !(paiban.sourceText || paiban.formattedMd).trim()}
-                        onPress={() => void runAiPaiban(true)}
-                        title="不套用固定模板，由 AI 根据文章内容自主组合配色、布局与全套语义容器"
-                      >
-                        <Icon name="wand" className="ic" size={14} /> AI 自由设计
-                      </Button>
                       <Button
                         color="primary"
                         size="sm"
-                        isLoading={paiban.generating && generatingKind === 'format'}
+                        isLoading={paiban.generating && (generatingKind === 'format' || generatingKind === 'free')}
                         isDisabled={paiban.generating || !(paiban.sourceText || paiban.formattedMd).trim()}
-                        onPress={() => void runAiPaiban(false)}
+                        onPress={() => void runAiPaiban(paiban.styleSource === 'free')}
                       >
                         <Icon name="spark" className="ic" size={14} /> AI 智能排版
                       </Button>
@@ -967,9 +1019,9 @@ export default function Paiban() {
                       variant="bordered"
                       className="topic-outline-button"
                       isDisabled={paiban.generating || !(paiban.sourceText || paiban.formattedMd).trim()}
-                      onPress={() => void runAiPaiban(false)}
+                      onPress={() => void runAiPaiban(paiban.styleSource === 'free')}
                     >
-                      <Icon name="refresh" className="ic" size={13} /> 按当前主题重排
+                      <Icon name="refresh" className="ic" size={13} /> 按当前风格重排
                     </Button>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       {paiban.generating && (
@@ -998,14 +1050,14 @@ export default function Paiban() {
           </div>
         </div>
 
-        {/* 右卡：38 套主题画廊 + 微信公众号实时预览（与左卡严格等高） */}
+        {/* 右卡：微信公众号实时预览（与左卡严格等高） */}
         <div className="panel paiban-equal-panel paiban-preview-panel">
           <div className="panel-head">
             <h3>
               <Icon name="eye" className="ic" size={17} /> 公众号实时预览
               <span className="paiban-theme-active-chip">
                 <i style={{ background: activeTheme.colors.accent }} />
-                {activeTheme.name}
+                {paiban.styleSource === 'free' && !paiban.customOverride ? 'AI 自由设计' : activeTheme.name}
               </span>
             </h3>
             <div className="spacer" />
@@ -1015,79 +1067,11 @@ export default function Paiban() {
               className="topic-outline-button"
               onPress={() => setGalleryModalOpen(true)}
             >
-              <Icon name="layers" className="ic" size={14} /> 全部 38 套主题
+              <Icon name="layers" className="ic" size={14} /> 切换主题
             </Button>
           </div>
 
           <div className="paiban-theme-strip-wrap">
-            {/* 契合推荐主题条 */}
-            <div className="paiban-recommend-row">
-              <span className="paiban-recommend-label">
-                <Icon name="spark" className="ic" size={12} /> 契合推荐
-              </span>
-              {recommendedThemes.map((rec) => {
-                const isActive = !paiban.customOverride && rec.theme.id === paiban.themeId;
-                return (
-                  <button
-                    key={rec.theme.id}
-                    type="button"
-                    className={`paiban-recommend-chip ${isActive ? 'active' : ''}`}
-                    title={rec.reason}
-                    onClick={() => selectTheme(rec.theme.id)}
-                  >
-                    <i style={{ background: rec.theme.colors.accent }} />
-                    <span>{rec.theme.name}</span>
-                    <em>{rec.reason}</em>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="paiban-group-pills">
-              <button
-                type="button"
-                className={themeGroup === 'all' ? 'active' : ''}
-                onClick={() => setThemeGroup('all')}
-              >
-                全部 ({WECHAT_THEMES.length})
-              </button>
-              {WECHAT_THEME_GROUPS.map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  className={themeGroup === g.id ? 'active' : ''}
-                  onClick={() => setThemeGroup(g.id)}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="paiban-theme-scroller" ref={themeScrollerRef}>
-              {visibleThemes.map((t) => {
-                const isActive = !paiban.customOverride && t.id === paiban.themeId;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={`paiban-theme-pill ${isActive ? 'active' : ''}`}
-                    title={t.description}
-                    onClick={() => selectTheme(t.id)}
-                  >
-                    <span
-                      className="paiban-swatch"
-                      style={{
-                        background: t.colors.accent,
-                        boxShadow: `inset 0 0 0 2px ${t.colors.background || '#ffffff'}`,
-                      }}
-                    />
-                    <span className="paiban-theme-name">{t.name}</span>
-                    {t.layout && <span className="paiban-theme-layout">{t.layout}</span>}
-                  </button>
-                );
-              })}
-            </div>
-
             {/* 阅读参数微调条：字号 / 字体 / 设备宽度 / 暗夜模拟 */}
             <div className="paiban-controls-row">
               <div className="paiban-ctrl-group">
@@ -1179,6 +1163,9 @@ export default function Paiban() {
                 )}
                 <div
                   className="paiban-canvas-body"
+                  style={{
+                    background: paiban.darkPreview ? '#19191c' : activeTheme.colors.background || '#ffffff',
+                  }}
                   dangerouslySetInnerHTML={{ __html: rendered.html }}
                 />
               </div>

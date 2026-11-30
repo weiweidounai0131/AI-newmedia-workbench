@@ -242,6 +242,7 @@ export interface AppState {
     sourceLabel: string;
     formattedMd: string;
     mode: 'preserve' | 'polish';
+    styleSource: 'theme' | 'free';
     instruction: string;
     themeId: string;
     customOverride: {
@@ -463,6 +464,7 @@ const initialState: AppState = {
     sourceLabel: '',
     formattedMd: '',
     mode: 'preserve',
+    styleSource: 'theme',
     instruction: '',
     themeId: 'bytedance',
     customOverride: null,

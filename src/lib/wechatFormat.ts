@@ -626,7 +626,7 @@ function renderTable(lines: string[], ctx: RenderCtx): string {
   return `<section style="overflow-x:auto;margin:18px 0;"><table style="${tableStyle}">${thead}${tbody}</table></section>`;
 }
 
-function applyLayoutWrapper(blocks: { isH2: boolean; html: string }[], ctx: RenderCtx): string {
+function applyLayoutWrapper(blocks: { isH1?: boolean; isH2: boolean; html: string }[], ctx: RenderCtx): string {
   const layout = ctx.theme.layout;
   if (layout === 'card' && ctx.theme.card) {
     const c = ctx.theme.card;
@@ -678,6 +678,16 @@ function applyLayoutWrapper(blocks: { isH2: boolean; html: string }[], ctx: Rend
       .join('\n');
   }
 
+  if (layout === 'hero') {
+    const firstIsH1 = blocks.length > 0 && Boolean(blocks[0].isH1);
+    if (firstIsH1) {
+      const heroHead = blocks[0].html;
+      const rest = blocks.slice(1).map((b) => b.html).join('\n');
+      return `${heroHead}\n<section style="padding:18px 20px 24px;">${rest}</section>`;
+    }
+    return `<section style="padding:20px 20px 24px;">${blocks.map((b) => b.html).join('\n')}</section>`;
+  }
+
   return blocks.map((b) => b.html).join('\n');
 }
 
@@ -709,10 +719,11 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
   };
 
   const lines = md.split('\n');
-  const blocks: { isH2: boolean; html: string }[] = [];
+  const blocks: { isH1?: boolean; isH2: boolean; html: string }[] = [];
   let i = 0;
 
   while (i < lines.length) {
+    const loopGuardStart = i;
     const line = lines[i];
     const trimmed = line.trim();
 
@@ -781,7 +792,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
     const hMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (hMatch) {
       const level = hMatch[1].length;
-      blocks.push({ isH2: level === 2, html: renderHeading(level, hMatch[2], ctx) });
+      blocks.push({ isH1: level === 1, isH2: level === 2, html: renderHeading(level, hMatch[2], ctx) });
       i += 1;
       continue;
     }
@@ -917,6 +928,16 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
       pLines.push(lines[i].trim());
       i += 1;
     }
+    // 兜底防死循环：流式生成中途出现残缺的 `:::` / `:::intro[` / `# ` 等行时，必须消耗当前行并严格推进 i
+    if (pLines.length === 0) {
+      const fallbackLine = lines[i]?.trim() || '';
+      i = Math.max(i + 1, loopGuardStart + 1);
+      // 孤立或未闭合的 `:::` 围栏在流式半截阶段静默跳过，避免露出原始冒号
+      if (!fallbackLine || /^:::/.test(fallbackLine)) {
+        continue;
+      }
+      pLines.push(fallbackLine);
+    }
     const pStyle = buildStyle(getEffectiveStyle(theme, 'p', darkPreview), {
       font_size: `${fontSize}px`,
     });
@@ -932,6 +953,8 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
   if (ctx.footnotes.length > 0) {
     const fnSecStyle = buildStyle(getEffectiveStyle(theme, 'footnote_section', darkPreview), {
       margin_top: '32px',
+      margin_left: theme.layout === 'hero' ? '20px' : undefined,
+      margin_right: theme.layout === 'hero' ? '20px' : undefined,
       padding: '14px 16px',
       border_radius: '8px',
       background: darkPreview ? 'rgba(255,255,255,0.04)' : theme.colors.footnote_bg || 'rgba(0,0,0,0.03)',
@@ -954,7 +977,18 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
       .join('')}</section>`;
   }
 
-  const wrapperStyle = buildStyle(getEffectiveStyle(theme, 'wrapper', darkPreview), {
+  const rawWrapper = getEffectiveStyle(theme, 'wrapper', darkPreview);
+  const rawPad = String(rawWrapper.padding ?? '').trim();
+  const lacksSidePadding = !rawPad || rawPad === '0' || rawPad === '0px' || /^0(?:px)?\s+0(?:px)?/.test(rawPad);
+  const safeWrapperPadding =
+    theme.layout === 'hero'
+      ? rawPad || '0'
+      : lacksSidePadding
+        ? '20px 20px 24px'
+        : rawPad;
+
+  const wrapperStyle = buildStyle(rawWrapper, {
+    padding: safeWrapperPadding,
     font_family: fontFamily,
     font_size: `${fontSize}px`,
     line_height: '1.8',
