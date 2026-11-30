@@ -663,10 +663,14 @@ select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='ht
 .empty-state .e-t{font-weight:600;color:var(--text-2)}
 .empty-state .e-d{font-size:12.5px;margin-top:4px}
 
-/* toast */
+/* toast：彻底解除 HeroUI 默认 title.truncate 导致的单行省略号截断，允许长提示完整换行 */
 .toast-wrap{position:fixed;right:22px;bottom:22px;z-index:90;display:flex;flex-direction:column;gap:10px}
 .toast{display:flex;align-items:center;gap:10px;background:var(--text);color:var(--bg);padding:11px 15px;border-radius:11px;font-size:13px;font-weight:600;box-shadow:var(--shadow-lg);animation:slidein .25s ease}
 .toast .ic{width:17px;height:17px}
+.nmw-toast-base{width:min(440px,calc(100vw - 32px))!important;max-width:440px!important;align-items:flex-start!important;}
+.nmw-toast-wrapper{min-width:0;flex:1;}
+.nmw-toast-title{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;word-break:break-word!important;overflow-wrap:anywhere!important;line-height:1.5!important;margin-inline-end:8px!important;}
+.nmw-toast-desc{white-space:normal!important;word-break:break-word!important;overflow-wrap:anywhere!important;line-height:1.5!important;}
 @keyframes slidein{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:none}}
 
 /* 遮罩 */
@@ -1686,6 +1690,34 @@ section[role="dialog"] footer{display:flex;align-items:center}
 .tech-splash-skip:hover{
   border-color:rgba(125,211,252,0.6);color:#f0f9ff;background:rgba(30,41,59,0.75);
 }
+
+/* ============ 首次打开环境检测与目录引导向导（FirstRunWizard） ============ */
+.onboarding-head{display:flex;flex-direction:column;gap:4px;}
+.onboarding-head-title{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;color:var(--text);}
+.onboarding-head-sub{font-size:12.5px;font-weight:400;color:var(--text-3);}
+.onboarding-body{display:flex;flex-direction:column;gap:18px;}
+.onboarding-section{display:flex;flex-direction:column;gap:10px;}
+.onboarding-section-head{display:flex;align-items:center;justify-content:space-between;font-size:13.5px;color:var(--text);}
+.onboarding-checking{display:flex;align-items:center;gap:10px;padding:16px;border-radius:10px;background:var(--surface-2);color:var(--text-3);font-size:13px;}
+.onboarding-env-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.onboarding-env-card{border:1px solid var(--border);border-radius:10px;padding:12px 13px;background:var(--surface);display:flex;flex-direction:column;gap:6px;}
+.onboarding-env-card.full{grid-column:1/-1;}
+.onboarding-env-row{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.onboarding-env-name{font-size:13px;font-weight:600;color:var(--text);}
+.onboarding-env-desc{margin:0;font-size:12px;line-height:1.5;color:var(--text-3);}
+.onboarding-badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;flex-shrink:0;}
+.onboarding-badge.ok{background:rgba(21,154,88,0.12);color:#159a58;}
+.onboarding-badge.warn{background:rgba(217,119,6,0.12);color:#d97706;}
+.onboarding-badge.info{background:rgba(37,99,235,0.12);color:#2563eb;}
+.onboarding-badge.muted{background:var(--surface-2);color:var(--text-3);}
+.onboarding-dir-list{display:flex;flex-direction:column;gap:12px;}
+.onboarding-dir-item{border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:var(--surface);display:flex;flex-direction:column;gap:8px;}
+.onboarding-dir-meta{display:flex;flex-direction:column;gap:2px;}
+.onboarding-dir-meta strong{font-size:13px;color:var(--text);}
+.onboarding-dir-meta span{font-size:12px;color:var(--text-3);line-height:1.45;}
+.onboarding-dir-row{display:flex;align-items:center;gap:8px;}
+.onboarding-dir-row > :first-child{flex:1;}
+
 
 
 

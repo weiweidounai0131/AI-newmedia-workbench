@@ -1,6 +1,6 @@
 import { useEffect, useState, Fragment } from 'react';
 import { Button, Textarea, Input, Chip, Checkbox, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Spinner } from '@heroui/react';
-import { useApp, setXigao, exportTextToLib, addXigaoTableRecord, clearXigaoTable, importToPaiban } from '../store/appStore';
+import { useApp, setXigao, setSettings, exportTextToLib, addXigaoTableRecord, clearXigaoTable, importToPaiban } from '../store/appStore';
 import { api } from '../api/client';
 import { Icon } from '../icons';
 import { ActivePill, AiStreamBox, SpringProgress } from '../motion';
@@ -35,6 +35,7 @@ function sourceTitle(text: string): string {
 
 export default function Xigao() {
   const x = useApp((s) => s.xigao);
+  const settings = useApp((s) => s.settings);
   const xigaoTable = useApp((s) => s.xigaoTable);
   const topics = useApp((s) => s.xuanti.topics);
   const toast = useToastMsg();
@@ -51,6 +52,9 @@ export default function Xigao() {
   const [ffmpegOs, setFfmpegOs] = useState<'macos' | 'windows' | 'linux'>('macos');
   const [ffmpegChecking, setFfmpegChecking] = useState(false);
   const [ffmpegHintError, setFfmpegHintError] = useState('');
+  const [cacheDirModalOpen, setCacheDirModalOpen] = useState(false);
+  const [cacheDirSaving, setCacheDirSaving] = useState(false);
+  const [cacheDirUseDefaultOnce, setCacheDirUseDefaultOnce] = useState(false);
 
   useEffect(() => {
     if (x.rewriteLoading) setStreamDraft('');
@@ -176,13 +180,19 @@ export default function Xigao() {
   }
 
   // 链接解析：抖音、小红书均由 Rust 本地原生引擎下载后再识别。
-  async function runRecognize(skipFfmpegCheck = false) {
+  async function runRecognize(skipFfmpegCheck = false, skipCacheDirCheck = false) {
     if (x.parseStatus === 'loading') return toast('链接仍在解析中，请等待完成后再操作', 'warning');
     const rawLink = x.link.trim();
     const link = extractHttpUrl(rawLink);
     if (!link) return toast('请粘贴平台分享文本或其中的 http(s) 链接', 'warning');
     const detectedPlatform = platformFromLink(link) || x.platform;
     if (!detectedPlatform) return toast('暂时只能解析抖音或小红书链接', 'warning');
+
+    // 若用户首次引导时跳过了缓存目录设置，实际需要下载视频/图文缓存时弹窗提醒
+    if (!skipCacheDirCheck && !cacheDirUseDefaultOnce && !settings?.xhsDownloadDir) {
+      setCacheDirModalOpen(true);
+      return;
+    }
 
     // 抖音视频洗稿需要本机 FFmpeg 抽取关键画面帧，未安装时先弹窗引导安装，装完点击继续即可无缝恢复
     if (detectedPlatform === '抖音' && !skipFfmpegCheck) {
@@ -783,7 +793,7 @@ export default function Xigao() {
                         if (res.installed) {
                           setFfmpegModalOpen(false);
                           toast('已检测到 FFmpeg，正在继续解析抖音视频…', 'success');
-                          void runRecognize(true);
+                          void runRecognize(true, true);
                         } else {
                           setFfmpegHintError(
                             ffmpegOs === 'windows'
@@ -804,6 +814,75 @@ export default function Xigao() {
               </>
             );
           }}
+        </ModalContent>
+      </Modal>
+
+      {/* 未设置洗稿素材缓存目录时的按需提醒弹窗 */}
+      <Modal
+        isOpen={cacheDirModalOpen}
+        onOpenChange={(open) => {
+          if (!open && !cacheDirSaving) setCacheDirModalOpen(false);
+        }}
+        size="md"
+      >
+        <ModalContent>
+          {(onClose) => (
+            <>
+              <ModalHeader className="flex items-center gap-2">
+                <Icon name="folder" className="ic" size={18} />
+                <span>请先设置洗稿素材缓存目录</span>
+              </ModalHeader>
+              <ModalBody>
+                <p style={{ margin: 0, lineHeight: 1.65, fontSize: 13.5, color: 'var(--text-2)' }}>
+                  你尚未指定洗稿素材缓存目录，该目录用于保存抖音无水印视频和小红书图文下载缓存，方便本地查找与定期清理。
+                </p>
+                <div className="tiny" style={{ color: 'var(--text-3)' }}>
+                  你也可以先暂用默认本地缓存目录继续本次解析，后续随时可在「设置 → 洗稿素材缓存目录」中修改。
+                </div>
+              </ModalBody>
+              <ModalFooter>
+                <Button variant="light" isDisabled={cacheDirSaving} onPress={onClose}>
+                  取消
+                </Button>
+                <Button
+                  variant="bordered"
+                  className="topic-outline-button"
+                  isDisabled={cacheDirSaving}
+                  onPress={() => {
+                    setCacheDirUseDefaultOnce(true);
+                    setCacheDirModalOpen(false);
+                    toast('将暂用默认本地缓存目录继续本次解析', 'default');
+                    void runRecognize(false, true);
+                  }}
+                >
+                  暂用默认目录继续
+                </Button>
+                <Button
+                  color="primary"
+                  isLoading={cacheDirSaving}
+                  onPress={async () => {
+                    setCacheDirSaving(true);
+                    try {
+                      const chosen = await api.chooseXhsDownloadDir();
+                      if (!chosen) return;
+                      await api.setXhsDownloadDir(chosen);
+                      const next = await api.getSettings();
+                      setSettings(next);
+                      setCacheDirModalOpen(false);
+                      toast(`洗稿素材缓存目录已保存：${chosen}`, 'success');
+                      void runRecognize(false, true);
+                    } catch (e: any) {
+                      toast(e?.message || '保存缓存目录失败，请重试', 'danger');
+                    } finally {
+                      setCacheDirSaving(false);
+                    }
+                  }}
+                >
+                  选择缓存目录并继续
+                </Button>
+              </ModalFooter>
+            </>
+          )}
         </ModalContent>
       </Modal>
     </div>

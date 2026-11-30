@@ -3,8 +3,23 @@ import { addToast, type ToastProps } from '@heroui/react';
 
 type ToastColor = 'default' | 'primary' | 'secondary' | 'success' | 'warning' | 'danger';
 
-const stableToast = (msg: string, color: ToastColor = 'success') =>
-  addToast({ title: msg, color } as ToastProps);
+const TOAST_CLASS_NAMES = {
+  base: 'nmw-toast-base',
+  wrapper: 'nmw-toast-wrapper',
+  title: 'nmw-toast-title',
+  description: 'nmw-toast-desc',
+};
+
+const stableToast = (msg: string, color: ToastColor = 'success') => {
+  const len = (msg || '').length;
+  const timeout = len > 42 ? 6500 : len > 24 ? 5000 : 3800;
+  return addToast({
+    title: msg,
+    color,
+    timeout,
+    classNames: TOAST_CLASS_NAMES,
+  } as ToastProps);
+};
 
 /** 统一 toast 出口（返回稳定函数引用，彻底避免放进 useEffect 依赖引发无限重渲染循环） */
 export function useToastMsg() {

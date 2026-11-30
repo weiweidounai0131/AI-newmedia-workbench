@@ -2217,9 +2217,8 @@ pub async fn verify_capability(
         if !status.codex.available {
             return Err(status.codex.message);
         }
-        if cap != CapId::Image {
-            run_codex_cli(None, "请仅回复 OK", &[], 60).await?;
-        }
+        // 所有能力均执行一次轻量实时对话连通性验证，避免仅检测到本地文件却实际网络/登录态不通
+        run_codex_cli(None, "请仅回复 OK", &[], 60).await?;
         settings::mark_verified(&snapshot)?;
         return Ok(format!(
             "Codex CLI{}",

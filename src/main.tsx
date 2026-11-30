@@ -38,7 +38,17 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <MotionRoot>
       <HeroUIProvider>
-        <ToastProvider placement="bottom-right" />
+        <ToastProvider
+          placement="bottom-right"
+          toastProps={{
+            classNames: {
+              base: 'nmw-toast-base',
+              wrapper: 'nmw-toast-wrapper',
+              title: 'nmw-toast-title',
+              description: 'nmw-toast-desc',
+            },
+          }}
+        />
         <App />
       </HeroUIProvider>
     </MotionRoot>

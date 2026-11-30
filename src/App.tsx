@@ -3,6 +3,7 @@ import { useApp, setView, toggleTheme, toggleSidebar, loadHotRanks, setLib, setS
 import { Icon } from './icons';
 import { api } from './api/client';
 import { ActivePill, PageTransition, TechSplash, shouldShowDailySplash } from './motion';
+import { FirstRunWizard, hasCompletedOnboarding } from './components/FirstRunWizard';
 import Home from './views/Home';
 import Xuanti from './views/Xuanti';
 import Chuangyi from './views/Chuangyi';
@@ -78,21 +79,40 @@ export default function App() {
   const toast = useToastMsg();
   const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowDailySplash());
   const [splashKey, setSplashKey] = useState(0);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const settings = useApp((s) => s.settings);
   const [connection, setConnection] = useState<{ system: 'checking' | 'online' | 'offline'; douyin: boolean | null; xhs: boolean | null }>({
     system: 'checking',
     douyin: null,
     xhs: null,
   });
 
-  // 支持从设置页随时手动重播开屏动画
+  // 支持从设置页随时手动重播开屏动画与首次引导向导
   useEffect(() => {
     const onReplay = () => {
       setSplashKey((k) => k + 1);
       setShowSplash(true);
     };
+    const onOpenOnboarding = () => {
+      setOnboardingOpen(true);
+    };
     window.addEventListener('nmw:replay-splash', onReplay);
-    return () => window.removeEventListener('nmw:replay-splash', onReplay);
+    window.addEventListener('nmw:open-onboarding', onOpenOnboarding);
+    return () => {
+      window.removeEventListener('nmw:replay-splash', onReplay);
+      window.removeEventListener('nmw:open-onboarding', onOpenOnboarding);
+    };
   }, []);
+
+  // 首次打开（开屏动画结束后）若未完成过引导且素材库/缓存目录均未设置，自动弹出环境检测与目录设置向导
+  useEffect(() => {
+    if (showSplash || !settingsLoaded || onboardingOpen) return;
+    if (hasCompletedOnboarding()) return;
+    if (!settings?.rootDir && !settings?.xhsDownloadDir) {
+      setOnboardingOpen(true);
+    }
+  }, [showSplash, settingsLoaded, onboardingOpen, settings?.rootDir, settings?.xhsDownloadDir]);
 
   useEffect(() => {
     const el = document.documentElement;
@@ -120,8 +140,13 @@ export default function App() {
   useEffect(() => {
     let active = true;
     void api.getSettings().then((s) => {
-      if (active) setSettings(s);
-    }).catch(() => {});
+      if (active) {
+        setSettings(s);
+        setSettingsLoaded(true);
+      }
+    }).catch(() => {
+      if (active) setSettingsLoaded(true);
+    });
     void api.listLibrary().then((status) => {
       if (active) setLib(status.files);
     }).catch(() => {});
@@ -327,6 +352,11 @@ export default function App() {
       {showSplash && (
         <TechSplash key={splashKey} onDone={() => setShowSplash(false)} />
       )}
+
+      <FirstRunWizard
+        isOpen={onboardingOpen && !showSplash}
+        onClose={() => setOnboardingOpen(false)}
+      />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useApp, setSettings, setView, type CapId, type CapabilityModelConfigSum
 import { api, type ProviderDraftRequest, type UpdateStatus } from '../api/client';
 import { Icon } from '../icons';
 import { triggerReplaySplash } from '../motion';
+import { triggerOpenFirstRunWizard } from '../components/FirstRunWizard';
 import { useToastMsg } from '../lib/ui';
 import appIcon from '../assets/app-icon.png';
 
@@ -484,7 +485,7 @@ export default function Settings() {
   }
 
   function configStatus(config: CapabilityModelConfigSummary): string {
-    if (isLocalCliConfig(config)) return config.verified ? '已验证' : '已就绪';
+    if (isLocalCliConfig(config)) return config.verified ? '已验证' : '未验证';
     if (config.verified) return '已验证';
     if (!config.configured) return '未配置';
     return config.active ? '已保存，未验证' : '已保存';
@@ -516,7 +517,7 @@ export default function Settings() {
               const status = summary?.verified
                 ? '已验证'
                 : currentIsLocalCli
-                  ? '已就绪'
+                  ? '未验证'
                   : summary?.configured
                     ? '已保存，未验证'
                     : '未配置';
@@ -528,7 +529,7 @@ export default function Settings() {
                       ? `${current.providerLabel} · ${currentIsLocalCli ? current.modelLabel : current.model}`
                       : `${summary?.providerLabel ?? '未配置'} · ${summary?.model ?? '未选择模型'}`}
                   </div>
-                  <span className={`ai-model-status ${status === '未配置' ? 'empty' : (status === '已验证' || status === '已就绪') ? 'verified' : 'saved'}`}>{status}</span>
+                  <span className={`ai-model-status ${status === '未配置' ? 'empty' : status === '已验证' ? 'verified' : 'saved'}`}>{status}</span>
                   <Button className="ai-model-edit-button" size="sm" variant="bordered" onPress={() => openCapabilitySettings(cap)}>修改模型</Button>
                 </article>
               );
@@ -568,7 +569,7 @@ export default function Settings() {
                           </span>
                         </label>
                         <div className="capability-config-status">
-                          <span className={`ai-model-status ${configStatus(config) === '未配置' ? 'empty' : (config.verified || isLocalCliConfig(config)) ? 'verified' : 'saved'}`}>{configStatus(config)}</span>
+                          <span className={`ai-model-status ${configStatus(config) === '未配置' ? 'empty' : config.verified ? 'verified' : 'saved'}`}>{configStatus(config)}</span>
                           {config.configured && (() => {
                             const vKey = `${configModalCap}::${config.providerId}::${config.model}`;
                             const busy = Boolean(verifying[vKey]);
@@ -927,14 +928,24 @@ export default function Settings() {
         <div className="panel-head">
           <h3><Icon name="info" className="ic" size={18} /> 关于</h3>
           <div className="spacer" />
-          <Button
-            size="sm"
-            variant="bordered"
-            className="topic-outline-button"
-            onPress={() => triggerReplaySplash()}
-          >
-            <Icon name="spark" className="ic" size={14} /> 预览开屏动画
-          </Button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button
+              size="sm"
+              variant="bordered"
+              className="topic-outline-button"
+              onPress={() => triggerOpenFirstRunWizard()}
+            >
+              <Icon name="folder" className="ic" size={14} /> 环境与目录引导
+            </Button>
+            <Button
+              size="sm"
+              variant="bordered"
+              className="topic-outline-button"
+              onPress={() => triggerReplaySplash()}
+            >
+              <Icon name="spark" className="ic" size={14} /> 预览开屏动画
+            </Button>
+          </div>
         </div>
         <div className="panel-body">
           <div className="about-content">
