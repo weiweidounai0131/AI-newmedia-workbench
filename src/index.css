@@ -1062,11 +1062,11 @@ section[role="dialog"] footer{display:flex;align-items:center}
   .paiban-grid{grid-template-columns:1fr;}
 }
 .paiban-equal-panel{
-  height:clamp(620px,calc(100vh - 172px),860px);
+  height:clamp(780px,calc(100vh - 108px),1040px);
   display:flex;flex-direction:column;overflow:hidden;min-width:0;
 }
 .paiban-left-body{
-  flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;overflow:hidden;
+  flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;overflow:visible;
 }
 .paiban-editor-textarea{
   flex:1;min-height:180px;width:100%;resize:none;
@@ -1275,9 +1275,6 @@ section[role="dialog"] footer{display:flex;align-items:center}
 .paiban-style-title{
   display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--text);
 }
-.paiban-style-head-actions{
-  display:inline-flex;align-items:center;gap:6px;
-}
 .paiban-style-action-btn{
   display:inline-flex;align-items:center;gap:4px;
   padding:3px 10px;border-radius:999px;border:1px solid var(--border);
@@ -1287,13 +1284,40 @@ section[role="dialog"] footer{display:flex;align-items:center}
 .paiban-style-action-btn:hover:not(:disabled){
   border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-weak);
 }
-.paiban-style-action-btn.free-btn.active{
-  border-color:var(--accent);background:var(--accent);color:#fff;font-weight:600;
-}
 .paiban-style-action-btn:disabled{opacity:.5;cursor:not-allowed;}
-.paiban-style-chips{
-  display:flex;flex-wrap:wrap;gap:6px;
+.paiban-style-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
 }
+.paiban-style-card{
+  display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;
+  padding:8px 10px;border-radius:10px;border:1px solid var(--border);
+  background:var(--surface);color:var(--text);cursor:pointer;transition:all .15s;
+  min-width:0;
+}
+.paiban-style-card:hover:not(:disabled){
+  border-color:var(--accent-line);background:var(--accent-weak);
+}
+.paiban-style-card.active{
+  border-color:var(--accent);background:var(--accent-weak);
+  box-shadow:0 0 0 1px var(--accent);
+}
+.paiban-style-card.free-card.active{
+  border-color:var(--accent);background:var(--accent);color:#fff;
+}
+.paiban-style-card.free-card.active em{color:rgba(255,255,255,0.85);}
+.paiban-style-card:disabled{opacity:.55;cursor:not-allowed;}
+.paiban-style-card-top{
+  display:flex;align-items:center;gap:6px;width:100%;font-size:12.5px;font-weight:600;
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.paiban-style-card-top i{
+  width:8px;height:8px;border-radius:999px;display:inline-block;flex-shrink:0;
+}
+.paiban-style-card em{
+  font-style:normal;font-size:11px;color:var(--text-3);width:100%;
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.paiban-style-card.active em{color:var(--accent-ink);opacity:0.88;}
 .paiban-selected-style-hint{
   display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-2);
 }
@@ -1301,6 +1325,78 @@ section[role="dialog"] footer{display:flex;align-items:center}
   width:8px;height:8px;border-radius:999px;display:inline-block;flex-shrink:0;
 }
 .paiban-selected-style-hint b{color:var(--text);font-weight:600;}
+
+/* 微信公众号官方风格富文本编辑工具栏 + 容器图标弹出弹层 */
+.paiban-wx-toolbar{
+  display:flex;align-items:center;flex-wrap:wrap;gap:3px;
+  padding:6px 8px;border-radius:10px;
+  background:var(--surface-2);border:1px solid var(--border);
+  position:relative;z-index:20;
+}
+.wx-tb-wrap{position:relative;display:inline-flex;align-items:center;}
+.wx-tb-sep{width:1px;height:15px;background:var(--border);margin:0 3px;}
+.wx-tb-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:3px;
+  height:26px;min-width:26px;padding:0 6px;border-radius:6px;
+  border:1px solid transparent;background:transparent;color:var(--text-2);
+  font-size:12.5px;cursor:pointer;transition:all .14s;
+}
+.wx-tb-btn.text-btn{padding:0 7px;font-size:12px;font-weight:500;}
+.wx-tb-btn.container-btn{
+  padding:0 8px;font-size:12px;font-weight:600;color:var(--accent-ink);
+  background:var(--accent-weak);border-color:var(--accent-line);
+}
+.wx-tb-btn:hover:not(:disabled),.wx-tb-btn.open{
+  background:var(--surface);border-color:var(--border);color:var(--text);
+}
+.wx-tb-btn.container-btn:hover:not(:disabled),.wx-tb-btn.container-btn.open{
+  background:var(--accent);border-color:var(--accent);color:#fff;
+}
+.wx-tb-btn:disabled{opacity:.45;cursor:not-allowed;}
+.wx-caret{font-style:normal;font-size:9px;opacity:.65;margin-left:1px;}
+.wx-color-a{
+  font-weight:700;font-size:13px;line-height:1;
+  border-bottom:2px solid #dc2626;padding:0 1px;
+}
+.wx-bg-ab{
+  font-size:11px;font-weight:700;line-height:1;padding:2px 4px;border-radius:4px;
+  background:var(--text);color:var(--surface);
+}
+.wx-popover{
+  position:absolute;bottom:calc(100% + 6px);left:0;z-index:40;
+  background:var(--surface);border:1px solid var(--border);border-radius:10px;
+  box-shadow:0 12px 32px rgba(15,23,42,0.16);padding:6px;
+}
+.wx-list-pop{min-width:104px;display:flex;flex-direction:column;gap:2px;}
+.wx-pop-row{
+  border:0;background:transparent;color:var(--text);text-align:left;
+  font-size:12.5px;padding:6px 10px;border-radius:6px;cursor:pointer;white-space:nowrap;
+}
+.wx-pop-row:hover{background:var(--accent-weak);color:var(--accent-ink);}
+.wx-color-pop{width:186px;padding:8px 10px;}
+.wx-pop-title{font-size:11.5px;font-weight:600;color:var(--text-3);margin-bottom:7px;}
+.wx-swatch-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;}
+.wx-swatch-btn{
+  width:24px;height:24px;border-radius:6px;border:1px solid rgba(0,0,0,0.12);
+  cursor:pointer;transition:transform .12s;
+}
+.wx-swatch-btn:hover{transform:scale(1.12);}
+.wx-container-pop{
+  width:340px;max-height:310px;overflow-y:auto;left:auto;right:0;padding:10px;
+}
+.wx-container-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;
+}
+.wx-container-item{
+  display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;
+  padding:7px 9px;border-radius:8px;border:1px solid var(--border);
+  background:var(--surface-2);cursor:pointer;transition:all .14s;
+}
+.wx-container-item:hover{
+  border-color:var(--accent);background:var(--accent-weak);
+}
+.wx-container-item strong{font-size:12px;color:var(--text);font-weight:600;}
+.wx-container-item span{font-size:10.5px;color:var(--text-3);line-height:1.35;}
 .paiban-stage{
   flex:1;min-height:0;
   background:var(--surface-2);padding:14px 16px;

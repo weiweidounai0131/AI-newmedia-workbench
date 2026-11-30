@@ -81,16 +81,53 @@ export function getWechatTheme(id: string): WechatTheme {
   return WECHAT_THEMES.find((t) => t.id === id) || WECHAT_THEMES[0];
 }
 
-const FONT_STACKS: Record<FontFamilyPreset, string> = {
+export const FONT_STACKS: Record<FontFamilyPreset, string> = {
   default:
-    '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif',
+    "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif",
   serif:
-    '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif',
+    "'Songti SC', 'STSong', 'Noto Serif SC', 'Source Han Serif SC', 'SimSun', Georgia, serif",
   kaiti:
-    '"LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "FangSong", Georgia, serif',
+    "'Kaiti SC', 'STKaiti', 'LXGW WenKai', 'KaiTi', 'FangSong', Georgia, serif",
   rounded:
-    '"PingFang SC", "Hiragino Maru Gothic ProN", "Yuanti SC", "Microsoft YaHei UI", "Helvetica Neue", sans-serif',
+    "'Yuanti SC', 'STYuanti', 'Hiragino Maru Gothic ProN', 'PingFang SC', 'Microsoft YaHei UI', sans-serif",
 };
+
+const SAFE_INLINE_STYLE_PROPS = new Set([
+  'color',
+  'background-color',
+  'background',
+  'font-size',
+  'font-family',
+  'font-weight',
+  'font-style',
+  'text-decoration',
+  'text-align',
+  'text-indent',
+  'line-height',
+  'letter-spacing',
+  'margin-top',
+  'margin-bottom',
+  'padding',
+  'border-radius',
+]);
+
+function sanitizeSafeStyle(rawStyle: string): string {
+  return rawStyle
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter(Boolean)
+    .map((pair) => {
+      const idx = pair.indexOf(':');
+      if (idx <= 0) return '';
+      const prop = pair.slice(0, idx).trim().toLowerCase();
+      const val = pair.slice(idx + 1).trim();
+      if (!SAFE_INLINE_STYLE_PROPS.has(prop)) return '';
+      if (/url\s*\(|expression\s*\(|javascript:/i.test(val)) return '';
+      return `${prop}:${val.replace(/"/g, "'")}`;
+    })
+    .filter(Boolean)
+    .join(';');
+}
 
 const CALLOUT_META: Record<
   string,
@@ -121,7 +158,7 @@ function buildStyle(props?: CssPropMap, overrides?: CssPropMap): string {
   for (const [k, v] of Object.entries(merged)) {
     if (v === undefined || v === null || v === '') continue;
     if (k === 'content') continue;
-    parts.push(`${toKebab(k)}:${String(v)}`);
+    parts.push(`${toKebab(k)}:${String(v).replace(/"/g, "'")}`);
   }
   return parts.join(';');
 }
@@ -157,6 +194,7 @@ export function fixCjkSpacing(md: string): string {
   let s = md
     .replace(/```[\s\S]*?```/g, stash)
     .replace(/`[^`\n]+`/g, stash)
+    .replace(/<[^>]+>/g, stash)
     .replace(/!\[[^\]]*\]\([^)]+\)/g, stash)
     .replace(/\[[^\]]+\]\([^)]+\)/g, stash)
     .replace(/https?:\/\/[^\s)>\]]+/g, stash);
@@ -186,6 +224,7 @@ export function fixZhHalfWidthPunctuation(md: string): string {
   let s = md
     .replace(/```[\s\S]*?```/g, stash)
     .replace(/`[^`\n]+`/g, stash)
+    .replace(/<[^>]+>/g, stash)
     .replace(/!\[[^\]]*\]\([^)]+\)/g, stash)
     .replace(/\[[^\]]+\]\([^)]+\)/g, stash)
     .replace(/https?:\/\/[^\s)>\]]+/g, stash)
@@ -254,33 +293,52 @@ export function resolveEffectiveTheme(
   };
 }
 
+const TEXT_STYLE_KEYS = new Set([
+  'wrapper',
+  'p',
+  'h1',
+  'h1_inner',
+  'h2',
+  'h2_inner',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'list_item_text',
+  'blockquote_p',
+  'td',
+  'th',
+]);
+
 function getEffectiveStyle(
   theme: WechatTheme,
   key: string,
   darkPreview: boolean,
+  overrideFontFamily?: string,
 ): CssPropMap {
   const base = { ...(theme.styles?.[key] || {}) };
-  if (!darkPreview) return base;
-  const dm = theme.dark_mode?.[key];
-  if (dm) {
-    return { ...base, ...dm };
-  }
-  // 对于没有显式 dark_mode 的主题，做安全暗夜适配
-  if (key === 'wrapper') {
-    return { ...base, background_color: '#19191c', color: '#e5e7eb' };
-  }
-  if (key === 'p' || key === 'list_item_text' || key === 'blockquote_p' || key === 'td') {
-    return { ...base, color: '#d4d4d8' };
-  }
-  if (key === 'h1' || key === 'h3' || key === 'h4' || key === 'h5' || key === 'h6') {
-    if (!String(base.background || '').includes('gradient')) {
-      return { ...base, color: '#f4f4f5' };
+  let merged = base;
+  if (darkPreview) {
+    const dm = theme.dark_mode?.[key];
+    if (dm) {
+      merged = { ...base, ...dm };
+    } else if (key === 'wrapper') {
+      merged = { ...base, background_color: '#19191c', color: '#e5e7eb' };
+    } else if (key === 'p' || key === 'list_item_text' || key === 'blockquote_p' || key === 'td') {
+      merged = { ...base, color: '#d4d4d8' };
+    } else if (key === 'h1' || key === 'h3' || key === 'h4' || key === 'h5' || key === 'h6') {
+      if (!String(base.background || '').includes('gradient')) {
+        merged = { ...base, color: '#f4f4f5' };
+      }
+    } else if (key === 'blockquote') {
+      merged = { ...base, background: 'rgba(255,255,255,0.05)', color: '#d4d4d8' };
     }
   }
-  if (key === 'blockquote') {
-    return { ...base, background: 'rgba(255,255,255,0.05)', color: '#d4d4d8' };
+  // 用户显式选择了非默认字体（宋体/楷体/圆体）时，覆盖所有正文/标题/列表自带 font_family
+  if (overrideFontFamily && TEXT_STYLE_KEYS.has(key)) {
+    merged = { ...merged, font_family: overrideFontFamily };
   }
-  return base;
+  return merged;
 }
 
 interface RenderCtx {
@@ -288,6 +346,7 @@ interface RenderCtx {
   darkPreview: boolean;
   fontSize: FontSizePreset;
   fontFamily: string;
+  overrideFontFamily?: string;
   assetMap: Record<string, { src: string; name?: string }>;
   footnotes: { label: string; url: string }[];
   h2Counter: number;
@@ -308,6 +367,14 @@ function resolveImgSrc(rawUrl: string, ctx: RenderCtx): string {
 
 function renderInline(text: string, ctx: RenderCtx): string {
   const codeSlots: string[] = [];
+  const tagSlots: string[] = [];
+  const stashTag = (html: string) => {
+    const idx = tagSlots.length;
+    tagSlots.push(html);
+    return `\u0002TAG_${idx}\u0002`;
+  };
+
+  // 1. 行内代码
   let s = text.replace(/`([^`]+)`/g, (_, code: string) => {
     const style = buildStyle(getEffectiveStyle(ctx.theme, 'code', ctx.darkPreview), {
       font_family: 'Menlo, Consolas, "Courier New", monospace',
@@ -317,7 +384,7 @@ function renderInline(text: string, ctx: RenderCtx): string {
     return `\u0001CODE_${idx}\u0001`;
   });
 
-  // 图片行内语法
+  // 2. 图片行内语法（直接入 tagSlots，彻底杜绝嵌套 </section> 被错误截断）
   s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt: string, url: string) => {
     const src = resolveImgSrc(url, ctx);
     ctx.imageCount += 1;
@@ -336,12 +403,16 @@ function renderInline(text: string, ctx: RenderCtx): string {
       ? `<span style="display:block;margin-top:8px;font-size:13px;color:${ctx.darkPreview ? '#9ca3af' : '#86909c'};line-height:1.5;">${escapeHtml(alt.trim())}</span>`
       : '';
     if (!src) {
-      return `<section style="${wrapStyle};padding:20px;border:1px dashed ${ctx.theme.colors.accent};border-radius:8px;color:#86909c;font-size:13px;">[图片素材：${escapeHtml(alt || url)}]</section>`;
+      return stashTag(
+        `<section style="${wrapStyle};padding:20px;border:1px dashed ${ctx.theme.colors.accent};border-radius:8px;color:#86909c;font-size:13px;">[图片素材：${escapeHtml(alt || url)}]</section>`,
+      );
     }
-    return `<section style="${wrapStyle}"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" style="${imgStyle}" />${caption}</section>`;
+    return stashTag(
+      `<section style="${wrapStyle}"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" style="${imgStyle}" />${caption}</section>`,
+    );
   });
 
-  // 外链自动转微信兼容脚注
+  // 3. 外链自动转微信兼容脚注（同样直接入 tagSlots）
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (_, label: string, url: string) => {
     let idx = ctx.footnotes.findIndex((f) => f.url === url);
     if (idx < 0) {
@@ -356,20 +427,39 @@ function renderInline(text: string, ctx: RenderCtx): string {
       color: ctx.theme.colors.accent,
       margin_left: '2px',
     });
-    return `<span style="${aStyle}">${escapeHtml(label)}</span><sup style="${supStyle}">[${idx + 1}]</sup>`;
+    return stashTag(
+      `<span style="${aStyle}">${escapeHtml(label)}</span><sup style="${supStyle}">[${idx + 1}]</sup>`,
+    );
   });
 
-  // 转义剩余 HTML 字符（跳过已生成的标签）
-  const tagSlots: string[] = [];
-  s = s.replace(/<(?:span|sup|section|img)[^>]*>[\s\S]*?<\/(?:span|sup|section)>|<img[^>]*\/>/g, (m) => {
-    const idx = tagSlots.length;
-    tagSlots.push(m);
-    return `\u0002TAG_${idx}\u0002`;
-  });
+  // 4. 白名单透传微信编辑器行内样式标签（<u> / <s> / <span style="...">），支持嵌套递归
+  let guard = 0;
+  while (guard < 8) {
+    guard += 1;
+    let changed = false;
+    s = s.replace(/<(u|s)>([\s\S]*?)<\/\1>/gi, (_, tag: string, inner: string) => {
+      changed = true;
+      const t = tag.toLowerCase();
+      const renderedInner = renderInline(inner, ctx);
+      if (t === 'u') {
+        return stashTag(`<span style="text-decoration:underline;text-underline-offset:3px;">${renderedInner}</span>`);
+      }
+      return stashTag(`<del style="opacity:0.65;text-decoration:line-through;">${renderedInner}</del>`);
+    });
+    s = s.replace(/<span\s+style="([^"]+)"\s*>([\s\S]*?)<\/span>/gi, (_, rawStyle: string, inner: string) => {
+      changed = true;
+      const safe = sanitizeSafeStyle(rawStyle);
+      const renderedInner = renderInline(inner, ctx);
+      if (!safe) return renderedInner;
+      return stashTag(`<span style="${safe}">${renderedInner}</span>`);
+    });
+    if (!changed) break;
+  }
 
+  // 5. 转义其余裸 HTML 字符
   s = escapeHtml(s);
 
-  // 粗斜体 / 粗体 / 斜体 / 删除线
+  // 6. Markdown 粗斜体 / 粗体 / 斜体 / 删除线
   const strongStyle = buildStyle(getEffectiveStyle(ctx.theme, 'strong', ctx.darkPreview), {
     font_weight: '700',
   });
@@ -382,7 +472,10 @@ function renderInline(text: string, ctx: RenderCtx): string {
     .replace(/\*([^*\n]+)\*/g, `<em style="${emStyle}">$1</em>`)
     .replace(/~~([^~]+)~~/g, `<del style="opacity:0.65;text-decoration:line-through;">$1</del>`);
 
-  s = s.replace(/\u0002TAG_(\d+)\u0002/g, (_, n) => tagSlots[Number(n)] ?? '');
+  // 7. 还原占位符（按嵌套顺序从外往内）
+  for (let pass = 0; pass < 4 && s.includes('\u0002TAG_'); pass++) {
+    s = s.replace(/\u0002TAG_(\d+)\u0002/g, (_, n) => tagSlots[Number(n)] ?? '');
+  }
   s = s.replace(/\u0001CODE_(\d+)\u0001/g, (_, n) => codeSlots[Number(n)] ?? '');
   return s;
 }
@@ -522,12 +615,12 @@ function renderContainer(kind: string, title: string, bodyLines: string[], ctx: 
 
 function renderHeading(level: number, rawText: string, ctx: RenderCtx): string {
   const tag = `h${Math.min(6, Math.max(1, level))}`;
-  const styleObj = getEffectiveStyle(ctx.theme, tag, ctx.darkPreview);
+  const styleObj = getEffectiveStyle(ctx.theme, tag, ctx.darkPreview, ctx.overrideFontFamily);
   const inline = renderInline(rawText.trim(), ctx);
 
   if (level === 1 && ctx.theme.styles?.h1_inner) {
     const outer = buildStyle(styleObj);
-    const inner = buildStyle(getEffectiveStyle(ctx.theme, 'h1_inner', ctx.darkPreview));
+    const inner = buildStyle(getEffectiveStyle(ctx.theme, 'h1_inner', ctx.darkPreview, ctx.overrideFontFamily));
     return `<h1 style="${outer}"><span style="${inner}">${inline}</span></h1>`;
   }
 
@@ -544,7 +637,7 @@ function renderHeading(level: number, rawText: string, ctx: RenderCtx): string {
       const prefixHtml = prefixText
         ? `<span style="${buildStyle(getEffectiveStyle(ctx.theme, 'h2_prefix', ctx.darkPreview))}">${escapeHtml(prefixText)}</span>`
         : '';
-      const innerHtml = `<span style="${buildStyle(getEffectiveStyle(ctx.theme, 'h2_inner', ctx.darkPreview))}">${inline}</span>`;
+      const innerHtml = `<span style="${buildStyle(getEffectiveStyle(ctx.theme, 'h2_inner', ctx.darkPreview, ctx.overrideFontFamily))}">${inline}</span>`;
       return `<h2 style="${outer}">${prefixHtml}${innerHtml}</h2>`;
     }
     return `<h2 style="${buildStyle(styleObj)}">${prefixText ? `${escapeHtml(prefixText)} ` : ''}${inline}</h2>`;
@@ -573,7 +666,7 @@ function renderList(ordered: boolean, items: string[], ctx: RenderCtx): string {
       font_weight: '700',
     },
   );
-  const textStyle = buildStyle(getEffectiveStyle(ctx.theme, 'list_item_text', ctx.darkPreview), {
+  const textStyle = buildStyle(getEffectiveStyle(ctx.theme, 'list_item_text', ctx.darkPreview, ctx.overrideFontFamily), {
     flex: '1',
     font_size: `${ctx.fontSize}px`,
     line_height: '1.78',
@@ -695,7 +788,9 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
   const theme = resolveEffectiveTheme(options.themeId, options.customOverride);
   const darkPreview = Boolean(options.darkPreview);
   const fontSize: FontSizePreset = options.fontSize || 16;
-  const fontFamily = FONT_STACKS[options.fontFamily || 'default'];
+  const fontFamilyPreset = options.fontFamily || 'default';
+  const fontFamily = FONT_STACKS[fontFamilyPreset];
+  const overrideFontFamily = fontFamilyPreset === 'default' ? undefined : fontFamily;
 
   let md = (markdownInput || '')
     .replace(/\r\n/g, '\n')
@@ -712,6 +807,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
     darkPreview,
     fontSize,
     fontFamily,
+    overrideFontFamily,
     assetMap: options.assetMap || {},
     footnotes: [],
     h2Counter: 0,
@@ -863,7 +959,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
         const bqStyle = buildStyle(getEffectiveStyle(theme, 'blockquote', darkPreview), {
           margin: '18px 0',
         });
-        const bqpStyle = buildStyle(getEffectiveStyle(theme, 'blockquote_p', darkPreview), {
+        const bqpStyle = buildStyle(getEffectiveStyle(theme, 'blockquote_p', darkPreview, overrideFontFamily), {
           font_size: `${fontSize - 1}px`,
           margin_top: '0',
           margin_bottom: '6px',
@@ -918,12 +1014,30 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
       continue;
     }
 
+    // 9.5 微信工具栏段落级样式块：<p style="...">...</p>（对齐/首行缩进/段间距/行距/字距）
+    const styledPMatch = trimmed.match(/^<p\s+style="([^"]+)"\s*>([\s\S]*)<\/p>$/i);
+    if (styledPMatch) {
+      const extraCss = sanitizeSafeStyle(styledPMatch[1]);
+      const baseP = buildStyle(getEffectiveStyle(theme, 'p', darkPreview, overrideFontFamily), {
+        font_size: `${fontSize}px`,
+      });
+      const mergedP = extraCss ? `${baseP};${extraCss}` : baseP;
+      blocks.push({
+        isH2: false,
+        html: `<p style="${mergedP}">${renderInline(styledPMatch[2], ctx)}</p>`,
+      });
+      i += 1;
+      continue;
+    }
+
     // 10. 普通段落（合并连续普通文本行）
     const pLines: string[] = [];
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !/^(#{1,6}\s|```|:::|>|[-*+]\s|\d+\.\s|(-{3,}|\*{3,}|_{3,})$|!\[[^\]]*\]\([^)]+\)$)/.test(lines[i].trim())
+      !/^(#{1,6}\s|```|:::|>|[-*+]\s|\d+\.\s|(-{3,}|\*{3,}|_{3,})$|!\[[^\]]*\]\([^)]+\)$|<p\s+style=")/i.test(
+        lines[i].trim(),
+      )
     ) {
       pLines.push(lines[i].trim());
       i += 1;
@@ -938,7 +1052,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
       }
       pLines.push(fallbackLine);
     }
-    const pStyle = buildStyle(getEffectiveStyle(theme, 'p', darkPreview), {
+    const pStyle = buildStyle(getEffectiveStyle(theme, 'p', darkPreview, overrideFontFamily), {
       font_size: `${fontSize}px`,
     });
     blocks.push({
@@ -977,7 +1091,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
       .join('')}</section>`;
   }
 
-  const rawWrapper = getEffectiveStyle(theme, 'wrapper', darkPreview);
+  const rawWrapper = getEffectiveStyle(theme, 'wrapper', darkPreview, overrideFontFamily);
   const rawPad = String(rawWrapper.padding ?? '').trim();
   const lacksSidePadding = !rawPad || rawPad === '0' || rawPad === '0px' || /^0(?:px)?\s+0(?:px)?/.test(rawPad);
   const safeWrapperPadding =
