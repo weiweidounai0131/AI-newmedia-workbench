@@ -251,12 +251,10 @@ export default function App() {
       <aside className={`sidebar ${sidebarCollapsed ? 'is-collapsed' : ''}`} id="sidebar">
         <div className="brand">
           <img className="logo brand-app-icon" src={appIcon} alt="AI新媒体工作台" />
-          {!sidebarCollapsed && (
-            <div className="brand-text">
-              <div className="name">AI新媒体工作台</div>
-              <div className="sub">本地 · 跨场改写</div>
-            </div>
-          )}
+          <div className="brand-text" aria-hidden={sidebarCollapsed}>
+            <div className="name">AI新媒体工作台</div>
+            <div className="sub">本地 · 跨场改写</div>
+          </div>
           <button
             type="button"
             className="sidebar-collapse-btn"
@@ -272,11 +270,10 @@ export default function App() {
           {NAV.map((n) =>
             n.group ? (
               <div key={n.id} className="nav-section">
-                {sidebarCollapsed ? (
+                <div className="nav-section-head">
+                  <div className="nav-label" aria-hidden={sidebarCollapsed}>{n.label}</div>
                   <div className="nav-divider" aria-hidden="true" />
-                ) : (
-                  <div className="nav-label">{n.label}</div>
-                )}
+                </div>
                 <div className="nav-sub">
                   {n.group.map((s) => {
                     const active = view === s.id;
@@ -288,9 +285,14 @@ export default function App() {
                         title={s.label}
                         onClick={() => setView(s.id)}
                       >
-                        {active && <ActivePill layoutId="nav-active-pill" className="nav-active-pill" />}
+                        {active && (
+                          <ActivePill
+                            layoutId={sidebarCollapsed ? 'nav-active-pill-c' : 'nav-active-pill-e'}
+                            className="nav-active-pill"
+                          />
+                        )}
                         <Icon name={s.icon} className="ic" size={19} />
-                        {!sidebarCollapsed && <span>{s.label}</span>}
+                        <span className="sidebar-label">{s.label}</span>
                       </button>
                     );
                   })}
@@ -304,9 +306,14 @@ export default function App() {
                 title={n.label}
                 onClick={() => setView(n.id)}
               >
-                {view === n.id && <ActivePill layoutId="nav-active-pill" className="nav-active-pill" />}
+                {view === n.id && (
+                  <ActivePill
+                    layoutId={sidebarCollapsed ? 'nav-active-pill-c' : 'nav-active-pill-e'}
+                    className="nav-active-pill"
+                  />
+                )}
                 <Icon name={n.icon} className="ic" size={19} />
-                {!sidebarCollapsed && <span>{n.label}</span>}
+                <span className="sidebar-label">{n.label}</span>
               </button>
             ),
           )}
@@ -320,7 +327,7 @@ export default function App() {
             title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
           >
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} className="ic" size={16} />
-            {!sidebarCollapsed && <span>{theme === 'dark' ? '浅色模式' : '深色模式'}</span>}
+            <span className="sidebar-label">{theme === 'dark' ? '浅色模式' : '深色模式'}</span>
           </button>
           <div className="connection-status" aria-label="本地内核与平台 Cookie 状态">
             <div
@@ -336,10 +343,11 @@ export default function App() {
                       : 'warning'
                 }`}
               />
-              <span>
-                {sidebarCollapsed
-                  ? '内核'
-                  : `Rust 内核 · ${connection.system === 'online' ? '已连接' : connection.system === 'offline' ? '未连接' : '检测中'}`}
+              <span className="badge-label-stack">
+                <span className="badge-label-short">内核</span>
+                <span className="badge-label-full">
+                  {`Rust 内核 · ${connection.system === 'online' ? '已连接' : connection.system === 'offline' ? '未连接' : '检测中'}`}
+                </span>
               </span>
             </div>
             <div
@@ -347,10 +355,11 @@ export default function App() {
               title={`抖音 Cookie · ${connection.douyin ? '已获取' : connection.douyin === null ? '检测中' : '未获取'}`}
             >
               <span className={`dot ${connection.douyin ? 'success' : connection.douyin === null ? 'warning' : 'muted'}`} />
-              <span>
-                {sidebarCollapsed
-                  ? '抖音'
-                  : `抖音 Cookie · ${connection.douyin ? '已获取' : connection.douyin === null ? '检测中' : '未获取'}`}
+              <span className="badge-label-stack">
+                <span className="badge-label-short">抖音</span>
+                <span className="badge-label-full">
+                  {`抖音 Cookie · ${connection.douyin ? '已获取' : connection.douyin === null ? '检测中' : '未获取'}`}
+                </span>
               </span>
             </div>
             <div
@@ -358,16 +367,17 @@ export default function App() {
               title={`小红书 Cookie · ${connection.xhs ? '已获取' : connection.xhs === null ? '检测中' : '未获取'}`}
             >
               <span className={`dot ${connection.xhs ? 'success' : connection.xhs === null ? 'warning' : 'muted'}`} />
-              <span>
-                {sidebarCollapsed
-                  ? '小红书'
-                  : `小红书 Cookie · ${connection.xhs ? '已获取' : connection.xhs === null ? '检测中' : '未获取'}`}
+              <span className="badge-label-stack">
+                <span className="badge-label-short">小红书</span>
+                <span className="badge-label-full">
+                  {`小红书 Cookie · ${connection.xhs ? '已获取' : connection.xhs === null ? '检测中' : '未获取'}`}
+                </span>
               </span>
             </div>
           </div>
-          {!sidebarCollapsed && (
-            <div className="sidebar-copyright">Copyright © 2026 jiangjiawei. 保留所有权利。</div>
-          )}
+          <div className="sidebar-copyright" aria-hidden={sidebarCollapsed}>
+            Copyright © 2026 jiangjiawei. 保留所有权利。
+          </div>
         </div>
       </aside>
 
