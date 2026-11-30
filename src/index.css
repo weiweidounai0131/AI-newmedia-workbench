@@ -67,12 +67,31 @@ button{font-family:inherit}
 ::-webkit-scrollbar-thumb:hover{background:var(--text-3);background-clip:content-box}
 
 /* ============ 应用骨架 ============ */
-.app{display:grid;grid-template-columns:var(--sidebar-w) 1fr;min-height:100dvh;background:var(--bg)}
+.app{display:grid;grid-template-columns:var(--sidebar-w) 1fr;min-height:100dvh;background:var(--bg);transition:grid-template-columns .2s ease}
+.app.sidebar-collapsed{grid-template-columns:76px 1fr}
 .sidebar{
   background:var(--surface); border-right:1px solid var(--border);
   display:flex; flex-direction:column; padding:18px 14px; gap:6px; position:sticky; top:0; height:100dvh;
+  overflow:hidden;
 }
-.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 14px}
+.sidebar.is-collapsed{padding:16px 8px;align-items:stretch}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 4px 14px 8px;min-width:0}
+.brand-text{min-width:0;flex:1}
+.sidebar-collapse-btn{
+  width:28px;height:28px;border-radius:8px;border:1px solid transparent;background:transparent;
+  color:var(--text-3);display:grid;place-items:center;cursor:pointer;flex:none;
+  transition:background .15s,color .15s,border-color .15s;
+}
+.sidebar-collapse-btn:hover{background:var(--surface-2);color:var(--text);border-color:var(--border)}
+.sidebar.is-collapsed .brand{flex-direction:column;align-items:center;gap:8px;padding:4px 0 10px}
+.sidebar.is-collapsed .nav-group{display:flex;flex-direction:column;align-items:center;gap:2px}
+.sidebar.is-collapsed .nav-section{width:100%;display:flex;flex-direction:column;align-items:center}
+.nav-divider{width:28px;height:1px;background:var(--border);margin:8px auto}
+.sidebar.is-collapsed .nav-sub{margin-left:0;border-left:none;padding-left:0;width:100%;align-items:center}
+.sidebar.is-collapsed .nav-item{justify-content:center;padding:9px;width:44px;height:40px;margin:0 auto}
+.sidebar.is-collapsed .theme-toggle{justify-content:center;padding:8px;width:44px;margin:0 auto}
+.sidebar.is-collapsed .connection-status{gap:3px;padding-top:2px;align-items:center}
+.sidebar.is-collapsed .local-badge{justify-content:flex-start;padding:2px 4px;font-size:10.5px;gap:5px;width:100%}
 .brand .logo{
   width:34px;height:34px;border-radius:10px;flex:none;
   background:linear-gradient(135deg,var(--accent),#38bdf8);
@@ -1036,14 +1055,38 @@ section[role="dialog"] footer{display:flex;align-items:center}
   max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 .paiban-grid{
-  display:grid;grid-template-columns:minmax(380px,45%) minmax(420px,55%);
-  gap:16px;align-items:start;
+  display:grid;grid-template-columns:minmax(380px,46%) minmax(420px,54%);
+  gap:16px;align-items:stretch;
 }
 @media(max-width:1120px){
   .paiban-grid{grid-template-columns:1fr;}
 }
-.paiban-left,.paiban-right{
-  display:flex;flex-direction:column;gap:14px;min-width:0;
+.paiban-equal-panel{
+  height:clamp(620px,calc(100vh - 172px),860px);
+  display:flex;flex-direction:column;overflow:hidden;min-width:0;
+}
+.paiban-left-body{
+  flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;overflow:hidden;
+}
+.paiban-editor-textarea{
+  flex:1;min-height:180px;width:100%;resize:none;
+  overflow-y:auto;overscroll-behavior:contain;
+  padding:12px 14px;border-radius:12px;
+  border:1.5px solid var(--border);background:var(--surface);color:var(--text);
+  font-size:14px;line-height:1.78;font-family:inherit;outline:none;
+  transition:border-color .16s,box-shadow .16s;
+}
+.paiban-editor-textarea:focus{
+  border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-weak);
+}
+.paiban-editor-textarea::placeholder{color:var(--text-3);}
+.paiban-inline-badge{
+  margin-left:2px;font-size:11px;font-weight:700;padding:0 6px;border-radius:999px;
+  background:var(--accent);color:#fff;line-height:1.5;
+}
+.paiban-asset-grid.modal-grid{
+  grid-template-columns:repeat(auto-fill,minmax(132px,1fr));
+  max-height:360px;
 }
 .paiban-mini-tabs{
   display:inline-flex;align-items:center;gap:2px;padding:2px;
@@ -1223,8 +1266,8 @@ section[role="dialog"] footer{display:flex;align-items:center}
   border-color:var(--accent);background:var(--accent-weak);color:var(--accent-ink);font-weight:600;
 }
 .paiban-stage{
+  flex:1;min-height:0;
   background:var(--surface-2);padding:18px 16px 28px;
-  height:clamp(540px,calc(100vh - 285px),780px);
   overflow-y:auto;overflow-x:hidden;
   overscroll-behavior:contain;
   -webkit-overflow-scrolling:touch;

@@ -1,9 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Spinner, Textarea } from '@heroui/react';
+import { Button, Checkbox, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Spinner } from '@heroui/react';
 import {
   useApp,
   setPaiban,
-  setView,
   exportHtmlToLib,
   loadLibrary,
   type LibFile,
@@ -14,9 +13,9 @@ import { useToastMsg } from '../lib/ui';
 import {
   WECHAT_THEMES,
   WECHAT_THEME_GROUPS,
-  getWechatTheme,
   getThemePromptGuide,
   recommendThemesForText,
+  resolveEffectiveTheme,
   renderWechatArticle,
   buildStandaloneWechatHtml,
   copyWechatRichHtml,
@@ -24,17 +23,24 @@ import {
   type FontSizePreset,
 } from '../lib/wechatFormat';
 
-interface UnifiedImageAsset {
+interface PickerImageAsset {
   id: string;
-  source: 'chutu' | 'library' | 'upload';
+  source: 'library' | 'upload';
   name: string;
   src: string;
   folder?: string;
 }
 
+interface ContainerSnippet {
+  label: string;
+  build: (selected: string) => string;
+}
+
 const DEMO_ARTICLE = `# 为什么轻量化原生工具，正在成为创作者的新生产力底座？
 
+:::intro[引言]
 做新媒体内容最消耗心力的，往往不是灵光一闪的写作瞬间，而是每天在十几个网页标签、解析工具与 AI 对话窗口之间来回切换。
+:::
 
 > [!important] 核心洞察
 > 真正提升日更效率的，不是再多收藏 20 个零散网页，而是把**选题、洗稿、生图、排版与本地归档**收束在同一条零摩擦工作流里。
@@ -54,26 +60,93 @@ const DEMO_ARTICLE = `# 为什么轻量化原生工具，正在成为创作者�
 :::steps[30 分钟完成一篇高质感公众号推文]
 热点捕捉 | 每天打开工作台扫一眼四平台风向，把高潜选题一键收入选题表。
 洗稿与配图 | 链接自动解析核心结构，流式重构个人观点，顺手调用多协议模型生成专属配图。
-一键视觉排版 | 勾选素材图片，AI 自动完成语义分节与插图落位，复制即贴进公众号后台。
+一键视觉排版 | 自由挑选主题或让 AI 自由设计，自动套用语义容器与配图，复制即贴进公众号后台。
 :::
 
-:::quote[内容创作者实践笔记]
-好的排版不是堆砌花哨的特效，而是替读者建立清晰的信息层级与呼吸节奏。
-:::
+>>> 好的排版不是堆砌花哨的特效，而是替读者建立清晰的信息层级与呼吸节奏。
 
-:::byline[写在最后]
-你平时做一篇图文，卡得最久的是找选题、写初稿，还是最后一步调排版？欢迎在评论区聊聊你的工作流。
+> [!warning] 小提醒
+> 粘贴进微信公众号编辑器后，若包含本地大图，可先确认图片已成功转存后再发布。
+
+:::end[觉得有用，点个赞或在看支持一下吧]
 :::`;
 
-const SNIPPETS: { label: string; code: string }[] = [
-  { label: '+ 卷首导语', code: '\n\n:::intro\n在这里用 1~2 句话提炼本文最吸引人的核心看点。\n:::\n' },
-  { label: '+ 重点提示', code: '\n\n> [!important] 核心观点\n> 在这里填写需要突出展示的核心结论。\n' },
-  { label: '+ 实用建议', code: '\n\n> [!tip] 实用贴士\n> 在这里填写给读者的行动建议。\n' },
-  { label: '+ 金句卡', code: '\n\n:::quote[作者 / 来源]\n在这里写下一句值得读者划线收藏的金句。\n:::\n' },
-  { label: '+ 数据卡', code: '\n\n:::stat\n98% | 关键指标一\n3.5x | 关键指标二\n10 分钟 | 关键指标三\n:::\n' },
-  { label: '+ 步骤卡', code: '\n\n:::steps[实操步骤]\n第一步 | 明确动作说明\n第二步 | 明确动作说明\n:::\n' },
-  { label: '+ 对比卡', code: '\n\n:::compare[方案对比]\n传统方式 | 耗时繁琐、效果不稳定\n推荐方式 | 一键直出、省时省心\n:::\n' },
-  { label: '+ 文末寄语', code: '\n\n:::byline[写在最后]\n感谢阅读，欢迎点赞、在看或在评论区分享你的想法。\n:::\n' },
+const CONTAINER_SNIPPETS: ContainerSnippet[] = [
+  {
+    label: '引言',
+    build: (sel) => `:::intro[引言]\n${sel || '在这里输入 1~2 句精炼导语。'}\n:::`,
+  },
+  {
+    label: '重点提示',
+    build: (sel) =>
+      `> [!important] 核心观点\n${(sel || '在这里填写需要突出展示的核心结论。')
+        .split('\n')
+        .map((l) => `> ${l}`)
+        .join('\n')}`,
+  },
+  {
+    label: '实用贴士',
+    build: (sel) =>
+      `> [!tip] 实用贴士\n${(sel || '在这里填写给读者的实用建议。')
+        .split('\n')
+        .map((l) => `> ${l}`)
+        .join('\n')}`,
+  },
+  {
+    label: '小提醒',
+    build: (sel) =>
+      `> [!warning] 小提醒\n${(sel || '在这里填写注意事项或避坑提醒。')
+        .split('\n')
+        .map((l) => `> ${l}`)
+        .join('\n')}`,
+  },
+  {
+    label: '步骤卡',
+    build: (sel) =>
+      `:::steps[操作步骤]\n${sel || '第一步 | 明确动作说明\n第二步 | 明确动作说明'}\n:::`,
+  },
+  {
+    label: '居中金句',
+    build: (sel) =>
+      (sel || '写下一句值得读者划线收藏的高光金句。')
+        .split('\n')
+        .map((l) => `>>> ${l}`)
+        .join('\n'),
+  },
+  {
+    label: '引用金句',
+    build: (sel) =>
+      `:::quote[来源 / 署名]\n${sel || '在这里写下一句深度金句。'}\n:::`,
+  },
+  {
+    label: '数据卡',
+    build: (sel) =>
+      `:::stat\n${sel || '98% | 关键指标一\n3.5x | 关键指标二\n10 分钟 | 关键指标三'}\n:::`,
+  },
+  {
+    label: '对比卡',
+    build: (sel) =>
+      `:::compare[方案对比]\n${sel || '传统做法 | 耗时繁琐、效果不稳定\n推荐做法 | 一键直出、省时省心'}\n:::`,
+  },
+  {
+    label: '时间线',
+    build: (sel) =>
+      `:::timeline[时间脉络]\n${sel || '阶段一 | 关键节点内容\n阶段二 | 关键节点内容'}\n:::`,
+  },
+  {
+    label: '对话气泡',
+    build: (sel) =>
+      `:::dialogue[对话实录]\n${sel || '提问者: 你的核心问题是什么？\n受访者: 直接给出最关键的解答。'}\n:::`,
+  },
+  {
+    label: '文末寄语',
+    build: (sel) =>
+      `:::byline[写在最后]\n${sel || '感谢阅读，欢迎在评论区聊聊你的想法。'}\n:::`,
+  },
+  {
+    label: 'END',
+    build: (sel) => `:::end[${sel || '觉得有用，点个赞或在看吧'}]\n:::`,
+  },
 ];
 
 export default function Paiban() {
@@ -83,8 +156,6 @@ export default function Paiban() {
   const creativeOut = useApp((s) => s.creative.out);
   const creativeTitle = useApp((s) => s.creative.title);
   const creativeTable = useApp((s) => s.creativeTable);
-  const chutuHistory = useApp((s) => s.chutu.history);
-  const chutuCurrentB64 = useApp((s) => s.chutu.b64);
   const lib = useApp((s) => s.lib);
   const toast = useToastMsg();
 
@@ -92,22 +163,29 @@ export default function Paiban() {
     paiban.formattedMd && paiban.formattedMd !== paiban.sourceText ? 'markdown' : 'source',
   );
   const [themeGroup, setThemeGroup] = useState<string>('all');
-  const [assetFilter, setAssetFilter] = useState<'all' | 'chutu' | 'library' | 'upload'>('all');
+  const [assetFilter, setAssetFilter] = useState<'all' | 'library' | 'upload'>('all');
   const [libThumbMap, setLibThumbMap] = useState<Record<string, string>>({});
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [imageModalOpen, setImageModalOpen] = useState(false);
+  const [insertAsGallery, setInsertAsGallery] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
-  const [promptInfoOpen, setPromptInfoOpen] = useState(false);
   const [optimizeHint, setOptimizeHint] = useState('');
-  const [generatingKind, setGeneratingKind] = useState<'format' | 'optimize'>('format');
+  const [generatingKind, setGeneratingKind] = useState<'format' | 'free' | 'optimize'>('format');
   const [streamDraft, setStreamDraft] = useState('');
   const [archiving, setArchiving] = useState(false);
 
+  const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mdTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const cursorRef = useRef<{ source: [number, number]; markdown: [number, number] }>({
+    source: [0, 0],
+    markdown: [0, 0],
+  });
   const themeScrollerRef = useRef<HTMLDivElement | null>(null);
   const activeReqIdRef = useRef(0);
   const streamDraftRef = useRef('');
+  const autoAppliedSourceRef = useRef('');
 
-  // 自动拉取本地素材库，加载图片缩略图
+  // 拉取本地素材库，加载图片缩略图
   useEffect(() => {
     void loadLibrary();
   }, []);
@@ -120,7 +198,7 @@ export default function Paiban() {
 
   useEffect(() => {
     let active = true;
-    libImages.slice(0, 24).forEach((file) => {
+    libImages.slice(0, 36).forEach((file) => {
       const key = `lib-${file.name}`;
       if (libThumbMap[key]) return;
       void api
@@ -167,31 +245,22 @@ export default function Paiban() {
     activeBtn?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
   }, [paiban.themeId, themeGroup]);
 
-  // 汇总出图成品 + 本地素材库图片 + 本地上传图片
-  const allAssets = useMemo<UnifiedImageAsset[]>(() => {
-    const list: UnifiedImageAsset[] = [];
-    const seen = new Set<string>();
+  // 新导入文稿时自动切换至「契合推荐」第一套主题（用户仍可随时手动改选）
+  useEffect(() => {
+    const src = paiban.sourceText.trim();
+    if (!src || src === autoAppliedSourceRef.current) return;
+    if (paiban.customOverride) return;
+    autoAppliedSourceRef.current = src;
+    const top = recommendThemesForText(src)[0];
+    if (top && top.theme.id !== paiban.themeId) {
+      setPaiban({ themeId: top.theme.id });
+    }
+  }, [paiban.sourceText, paiban.customOverride, paiban.themeId]);
 
-    if (chutuCurrentB64 && chutuHistory.length === 0) {
-      const id = 'chutu-latest';
-      seen.add(id);
-      list.push({
-        id,
-        source: 'chutu',
-        name: '最新出图成品.png',
-        src: `data:image/png;base64,${chutuCurrentB64}`,
-      });
-    }
-    for (const item of chutuHistory) {
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      list.push({
-        id: item.id,
-        source: 'chutu',
-        name: item.name,
-        src: item.dataUrl,
-      });
-    }
+  // 配图资产池：仅包含本地素材库图片 + 本地上传图片（不包含出图）
+  const allAssets = useMemo<PickerImageAsset[]>(() => {
+    const list: PickerImageAsset[] = [];
+    const seen = new Set<string>();
     for (const up of paiban.uploadedAssets) {
       if (seen.has(up.id)) continue;
       seen.add(up.id);
@@ -215,7 +284,7 @@ export default function Paiban() {
       });
     }
     return list;
-  }, [chutuCurrentB64, chutuHistory, paiban.uploadedAssets, libImages, libThumbMap]);
+  }, [paiban.uploadedAssets, libImages, libThumbMap]);
 
   const filteredAssets = useMemo(
     () => (assetFilter === 'all' ? allAssets : allAssets.filter((a) => a.source === assetFilter)),
@@ -234,7 +303,7 @@ export default function Paiban() {
     () =>
       paiban.selectedAssetIds
         .map((id) => allAssets.find((a) => a.id === id))
-        .filter((x): x is UnifiedImageAsset => Boolean(x)),
+        .filter((x): x is PickerImageAsset => Boolean(x)),
     [paiban.selectedAssetIds, allAssets],
   );
 
@@ -243,7 +312,10 @@ export default function Paiban() {
     [themeGroup],
   );
 
-  const activeTheme = useMemo(() => getWechatTheme(paiban.themeId), [paiban.themeId]);
+  const activeTheme = useMemo(
+    () => resolveEffectiveTheme(paiban.themeId, paiban.customOverride),
+    [paiban.themeId, paiban.customOverride],
+  );
   const themeGuide = useMemo(() => getThemePromptGuide(activeTheme), [activeTheme]);
   const recommendedThemes = useMemo(
     () => recommendThemesForText(paiban.sourceText || paiban.formattedMd),
@@ -254,21 +326,95 @@ export default function Paiban() {
     ? streamDraft || paiban.formattedMd || paiban.sourceText
     : paiban.formattedMd || paiban.sourceText;
 
-  // 使用 deferred value 缓解长文高频流式生成时的预览重排压力
   const deferredMarkdown = useDeferredValue(activeMarkdown);
 
   const rendered = useMemo(
     () =>
       renderWechatArticle(deferredMarkdown || '', {
         themeId: paiban.themeId,
+        customOverride: paiban.customOverride,
         fontSize: paiban.fontSize,
         fontFamily: paiban.fontFamily,
         darkPreview: paiban.darkPreview,
         autoCjkSpacing: true,
         assetMap,
       }),
-    [deferredMarkdown, paiban.themeId, paiban.fontSize, paiban.fontFamily, paiban.darkPreview, assetMap],
+    [
+      deferredMarkdown,
+      paiban.themeId,
+      paiban.customOverride,
+      paiban.fontSize,
+      paiban.fontFamily,
+      paiban.darkPreview,
+      assetMap,
+    ],
   );
+
+  function selectTheme(id: string) {
+    setPaiban({ themeId: id, customOverride: null });
+  }
+
+  function rememberCursor(tab: 'source' | 'markdown', el: HTMLTextAreaElement) {
+    cursorRef.current[tab] = [el.selectionStart ?? 0, el.selectionEnd ?? 0];
+  }
+
+  /**
+   * 精准在当前激活编辑框的光标位置插入片段；
+   * 若用户正选中了一段文字且传入 transformSelected，则直接包裹选中文字。
+   */
+  function insertAtCursor(
+    tab: 'source' | 'markdown',
+    buildBlock: (selectedText: string) => string,
+  ) {
+    const isSource = tab === 'source';
+    const current = isSource ? paiban.sourceText : paiban.formattedMd || paiban.sourceText;
+    const el = isSource ? sourceTextareaRef.current : mdTextareaRef.current;
+
+    let start = current.length;
+    let end = current.length;
+    if (el) {
+      const liveStart = el.selectionStart;
+      const liveEnd = el.selectionEnd;
+      if (typeof liveStart === 'number' && typeof liveEnd === 'number') {
+        start = Math.min(liveStart, current.length);
+        end = Math.min(liveEnd, current.length);
+      }
+    } else {
+      const [s, e] = cursorRef.current[tab];
+      start = Math.min(s, current.length);
+      end = Math.min(e, current.length);
+    }
+
+    const before = current.slice(0, start);
+    const selected = current.slice(start, end);
+    const after = current.slice(end);
+    const body = buildBlock(selected);
+
+    const lead = before.length === 0 ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+    const trail = after.length === 0 ? '\n' : after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+    const inserted = `${lead}${body}${trail}`;
+    const next = `${before}${inserted}${after}`;
+    const nextCursorPos = before.length + inserted.length;
+
+    if (isSource) {
+      const syncMd = !paiban.formattedMd || paiban.formattedMd === paiban.sourceText;
+      setPaiban({
+        sourceText: next,
+        ...(syncMd ? { formattedMd: next } : {}),
+      });
+    } else {
+      setPaiban({ formattedMd: next });
+    }
+
+    cursorRef.current[tab] = [nextCursorPos, nextCursorPos];
+    requestAnimationFrame(() => {
+      const targetEl = isSource ? sourceTextareaRef.current : mdTextareaRef.current;
+      if (targetEl) {
+        targetEl.focus();
+        targetEl.setSelectionRange(nextCursorPos, nextCursorPos);
+      }
+    });
+  }
 
   function toggleAsset(id: string) {
     const cur = paiban.selectedAssetIds;
@@ -289,27 +435,33 @@ export default function Paiban() {
         if (!dataUrl) return;
         const id = `up-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
         setPaiban({
-          uploadedAssets: [{ id, name: f.name, dataUrl }, ...paiban.uploadedAssets].slice(0, 12),
+          uploadedAssets: [{ id, name: f.name, dataUrl }, ...paiban.uploadedAssets].slice(0, 24),
           selectedAssetIds: [...paiban.selectedAssetIds, id],
         });
       };
       reader.readAsDataURL(f);
     });
     e.target.value = '';
-    toast(`已添加 ${files.length} 张本地配图并自动勾选`, 'success');
+    toast(`已上传 ${files.length} 张本地图片并自动勾选`, 'success');
   }
 
-  function insertIntoMarkdown(snippet: string) {
-    const base = paiban.formattedMd || paiban.sourceText;
-    const next = base ? `${base.trimEnd()}${snippet}` : snippet.trimStart();
-    setPaiban({ formattedMd: next });
-    setEditorTab('markdown');
-  }
+  function batchInsertSelectedImagesToCursor() {
+    if (selectedAssets.length === 0) {
+      toast('请先勾选至少 1 张图片', 'warning');
+      return;
+    }
+    const imgLines = selectedAssets.map((a) => {
+      const cap = (paiban.assetCaptions[a.id] || a.name.replace(/\.\w+$/, '')).trim();
+      return `![${cap}](asset://${a.id})`;
+    });
+    const block =
+      insertAsGallery && selectedAssets.length >= 2
+        ? `:::gallery[图集展示]\n${imgLines.join('\n')}\n:::`
+        : imgLines.join('\n\n');
 
-  function insertImageManually(asset: UnifiedImageAsset) {
-    const caption = (paiban.assetCaptions[asset.id] || asset.name.replace(/\.\w+$/, '')).trim();
-    insertIntoMarkdown(`\n\n![${caption}](asset://${asset.id})\n`);
-    toast(`已插入配图「${asset.name}」到排版正文`, 'success');
+    insertAtCursor(editorTab, () => block);
+    setImageModalOpen(false);
+    toast(`已在光标位置插入 ${selectedAssets.length} 张图片`, 'success');
   }
 
   async function importDocFromLibrary(file: LibFile) {
@@ -317,38 +469,49 @@ export default function Paiban() {
       const r = await api.readLibraryWord(file.folder, file.name);
       if (r.error || !r.text) throw new Error(r.error || '文档内容为空');
       const cleanTitle = file.name.replace(/\.docx$/i, '');
+      const top = recommendThemesForText(r.text)[0];
+      autoAppliedSourceRef.current = r.text.trim();
       setPaiban({
         title: cleanTitle,
         sourceText: r.text,
         formattedMd: r.text,
-        sourceLabel: `来自素材库 · ${file.folder}/${file.name}`,
+        sourceLabel: `素材库 · ${file.folder}/${file.name}`,
+        customOverride: null,
+        ...(top ? { themeId: top.theme.id } : {}),
       });
       setEditorTab('source');
       setImportModalOpen(false);
-      toast(`已导入素材库文档「${cleanTitle}」`, 'success');
+      toast(`已导入「${cleanTitle}」，并推荐「${top?.theme.name || activeTheme.name}」主题`, 'success');
     } catch (e: any) {
       toast(e?.message || '读取素材库文档失败', 'danger');
     }
   }
 
   function importRawContent(title: string, content: string, sourceLabel: string) {
+    const top = recommendThemesForText(content)[0];
+    autoAppliedSourceRef.current = content.trim();
     setPaiban({
       title: title || '未命名文章',
       sourceText: content,
       formattedMd: content,
       sourceLabel,
+      customOverride: null,
+      ...(top ? { themeId: top.theme.id } : {}),
     });
     setEditorTab('source');
     setImportModalOpen(false);
     toast(`已导入「${title || sourceLabel}」`, 'success');
   }
 
-  function buildSelectedImagesPayload() {
-    return selectedAssets.map((a) => ({
-      id: a.id,
-      name: a.name,
-      caption: paiban.assetCaptions[a.id]?.trim() || undefined,
-    }));
+  function buildSelectedImagesPayload(rawText: string) {
+    // 若图片已经由用户手工插入到正文中，不再重复作为未落位清单传给 AI
+    return selectedAssets
+      .filter((a) => !rawText.includes(`asset://${a.id}`))
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        caption: paiban.assetCaptions[a.id]?.trim() || undefined,
+      }));
   }
 
   function ensureAllSelectedImagesPresent(md: string): string {
@@ -362,31 +525,32 @@ export default function Paiban() {
     return out;
   }
 
-  /** 手动停止当前排版/优化并采用已流式生成的文本（防止极端网关异常下界面久等） */
   function stopAndAcceptCurrent() {
     activeReqIdRef.current += 1;
-    const partial = streamDraftRef.current.trim();
+    const partial = streamDraftRef.current
+      .replace(/^\s*<!--\s*THEME:[\s\S]*?-->\s*/i, '')
+      .trim();
     if (partial) {
       setPaiban({ formattedMd: ensureAllSelectedImagesPresent(partial), generating: false });
-      toast('已停止等待，并采用当前已生成的排版结果', 'success');
+      toast('已停止等待并采用当前已生成的排版结果', 'success');
     } else {
       setPaiban({ generating: false });
-      toast('已取消本次 AI 排版请求', 'warning');
+      toast('已取消本次 AI 排版', 'warning');
     }
     streamDraftRef.current = '';
     setStreamDraft('');
   }
 
-  async function runAiPaiban() {
+  async function runAiPaiban(freeDesign = false) {
     const raw = (paiban.sourceText || paiban.formattedMd).trim();
     if (!raw) {
-      toast('请先粘贴正文，或从「洗稿 / 创意 / 素材库」导入一篇文稿', 'warning');
+      toast('请先输入正文，或从「洗稿 / 创意 / 素材库」导入文稿', 'warning');
       return;
     }
     const reqId = ++activeReqIdRef.current;
     streamDraftRef.current = '';
     setStreamDraft('');
-    setGeneratingKind('format');
+    setGeneratingKind(freeDesign ? 'free' : 'format');
     setEditorTab('markdown');
     setPaiban({ generating: true });
     try {
@@ -394,28 +558,48 @@ export default function Paiban() {
         content: raw,
         title: paiban.title.trim() || undefined,
         mode: paiban.mode,
-        themeId: activeTheme.id,
-        themeName: activeTheme.name,
-        themeDesc: activeTheme.description,
-        themeLayout: themeGuide.layoutType,
-        themeGuide: themeGuide.promptText,
+        freeDesign,
+        themeId: freeDesign ? undefined : activeTheme.id,
+        themeName: freeDesign ? undefined : activeTheme.name,
+        themeDesc: freeDesign ? undefined : activeTheme.description,
+        themeLayout: freeDesign ? undefined : themeGuide.layoutType,
+        themeGuide: freeDesign ? undefined : themeGuide.promptText,
         instruction: paiban.instruction.trim() || undefined,
-        images: buildSelectedImagesPayload(),
+        images: buildSelectedImagesPayload(raw),
       });
       if (activeReqIdRef.current !== reqId) return;
       if (res.error) throw new Error(res.error);
       const out = ensureAllSelectedImagesPresent(res.out || '');
-      setPaiban({ formattedMd: out, model: res.model || '', generating: false });
-      toast(
-        selectedAssets.length
-          ? `已按「${activeTheme.name}」完成排版（编排 ${selectedAssets.length} 张配图）`
-          : `已按「${activeTheme.name}」完成智能排版`,
-        'success',
-      );
+
+      if (freeDesign) {
+        const pickedBase =
+          res.suggestedThemeId && WECHAT_THEMES.some((t) => t.id === res.suggestedThemeId)
+            ? res.suggestedThemeId
+            : paiban.themeId;
+        const layoutVal =
+          res.customLayout && ['standard', 'card', 'timeline', 'hero'].includes(res.customLayout)
+            ? (res.customLayout as 'standard' | 'card' | 'timeline' | 'hero')
+            : undefined;
+        setPaiban({
+          formattedMd: out,
+          model: res.model || '',
+          generating: false,
+          themeId: pickedBase,
+          customOverride: {
+            accent: res.customAccent || undefined,
+            layout: layoutVal,
+            name: 'AI 自由设计',
+          },
+        });
+        toast('AI 自由设计完成，已自动拼合最佳版式与语义容器', 'success');
+      } else {
+        setPaiban({ formattedMd: out, model: res.model || '', generating: false });
+        toast(`已按「${activeTheme.name}」完成排版`, 'success');
+      }
     } catch (e: any) {
       if (activeReqIdRef.current !== reqId) return;
       setPaiban({ generating: false });
-      toast(e?.message || 'AI 排版失败，请检查「设置」中的文本模型配置', 'danger');
+      toast(e?.message || 'AI 排版失败，请检查模型配置', 'danger');
     } finally {
       if (activeReqIdRef.current === reqId) {
         setPaiban({ generating: false });
@@ -429,11 +613,11 @@ export default function Paiban() {
     const currentMd = (paiban.formattedMd || paiban.sourceText).trim();
     const hint = optimizeHint.trim();
     if (!currentMd) {
-      toast('当前排版源码为空，请先执行 AI 智能排版', 'warning');
+      toast('当前排版源码为空', 'warning');
       return;
     }
     if (!hint) {
-      toast('请先输入你的排版优化意见', 'warning');
+      toast('请输入排版优化意见', 'warning');
       return;
     }
     const reqId = ++activeReqIdRef.current;
@@ -448,7 +632,7 @@ export default function Paiban() {
         themeName: activeTheme.name,
         themeLayout: themeGuide.layoutType,
         themeGuide: themeGuide.promptText,
-        images: buildSelectedImagesPayload(),
+        images: buildSelectedImagesPayload(currentMd),
       });
       if (activeReqIdRef.current !== reqId) return;
       if (res.error) throw new Error(res.error);
@@ -476,14 +660,9 @@ export default function Paiban() {
     }
     const ok = await copyWechatRichHtml(rendered.html, rendered.plainText);
     if (ok) {
-      toast(
-        rendered.imageCount > 0
-          ? '已复制公众号富文本！去微信后台粘贴即可（若本地大图被微信过滤，可同步「导出 HTML」或单图上传）'
-          : '已复制公众号兼容富文本，去微信公众号编辑器直接粘贴即可',
-        'success',
-      );
+      toast('已复制公众号富文本，去微信公众号后台粘贴即可', 'success');
     } else {
-      toast('剪贴板写入失败，请尝试「导出 HTML」后在浏览器中全选复制', 'warning');
+      toast('剪贴板写入失败，可尝试「导出 HTML」后复制', 'warning');
     }
   }
 
@@ -521,14 +700,18 @@ export default function Paiban() {
   }
 
   function loadDemo() {
+    const top = recommendThemesForText(DEMO_ARTICLE)[0];
+    autoAppliedSourceRef.current = DEMO_ARTICLE.trim();
     setPaiban({
       title: '为什么轻量化原生工具，正在成为创作者的新生产力底座？',
       sourceText: DEMO_ARTICLE,
       formattedMd: DEMO_ARTICLE,
-      sourceLabel: '内置排版示例',
+      sourceLabel: '内置示例',
+      customOverride: null,
+      ...(top ? { themeId: top.theme.id } : {}),
     });
     setEditorTab('markdown');
-    toast('已载入公众号排版示例，点击右侧 38 套主题可实时预览效果', 'success');
+    toast('已载入排版示例', 'success');
   }
 
   return (
@@ -551,7 +734,7 @@ export default function Paiban() {
               color="primary"
               onPress={() => importRawContent('最新洗稿文案', xigaoOut, '来自洗稿模块')}
             >
-              <Icon name="pen" className="ic" size={14} /> 一键导入最新洗稿
+              <Icon name="pen" className="ic" size={14} /> 导入最新洗稿
             </Button>
           )}
           <Button size="sm" variant="light" onPress={loadDemo}>
@@ -591,625 +774,593 @@ export default function Paiban() {
         </div>
       </div>
 
-      {/* 主双栏布局：左侧文稿与图片池 + 右侧38套主题实时画廊预览 */}
+      {/* 左右严格等高双大卡布局 */}
       <div className="paiban-grid">
-        {/* 左栏 */}
-        <div className="paiban-left">
-          <div className="panel">
-            <div className="panel-head">
-              <h3>
-                <Icon name="layout" className="ic" size={17} /> 正文与 AI 智能排版
-              </h3>
-              <div className="spacer" />
-              <div className="paiban-mini-tabs">
-                <button
-                  type="button"
-                  className={editorTab === 'source' ? 'active' : ''}
-                  onClick={() => setEditorTab('source')}
-                >
-                  原始文稿
-                </button>
-                <button
-                  type="button"
-                  className={editorTab === 'markdown' ? 'active' : ''}
-                  onClick={() => setEditorTab('markdown')}
-                >
-                  排版源码
-                </button>
-              </div>
+        {/* 左卡：正文与 AI 智能排版 */}
+        <div className="panel paiban-equal-panel">
+          <div className="panel-head">
+            <h3>
+              <Icon name="layout" className="ic" size={17} /> 正文与 AI 智能排版
+            </h3>
+            <div className="spacer" />
+            <Button
+              size="sm"
+              variant="bordered"
+              className="topic-outline-button"
+              isDisabled={paiban.generating}
+              onPress={() => {
+                void loadLibrary();
+                setImageModalOpen(true);
+              }}
+            >
+              <Icon name="image" className="ic" size={14} /> 插入图片
+              {selectedAssets.length > 0 && (
+                <span className="paiban-inline-badge">{selectedAssets.length}</span>
+              )}
+            </Button>
+            <div className="paiban-mini-tabs">
+              <button
+                type="button"
+                className={editorTab === 'source' ? 'active' : ''}
+                onClick={() => setEditorTab('source')}
+              >
+                原始文稿
+              </button>
+              <button
+                type="button"
+                className={editorTab === 'markdown' ? 'active' : ''}
+                onClick={() => setEditorTab('markdown')}
+              >
+                排版源码
+              </button>
             </div>
+          </div>
 
-            <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <Input
-                size="sm"
-                aria-label="文章标题"
-                value={paiban.title}
-                onValueChange={(v) => setPaiban({ title: v })}
-                placeholder="输入文章标题（导出文件名与主标题参考）"
-              />
+          <div className="panel-body paiban-left-body">
+            <Input
+              size="sm"
+              aria-label="文章标题"
+              value={paiban.title}
+              onValueChange={(v) => setPaiban({ title: v })}
+              placeholder="输入文章标题（导出文件名与主标题参考）"
+            />
 
-              {editorTab === 'source' ? (
-                <>
-                  <Textarea
-                    aria-label="待排版原始文稿"
-                    minRows={10}
-                    maxRows={16}
-                    value={paiban.sourceText}
-                    isReadOnly={paiban.generating}
-                    onValueChange={(v) =>
-                      setPaiban({
-                        sourceText: v,
-                        formattedMd:
-                          !paiban.formattedMd || paiban.formattedMd === paiban.sourceText ? v : paiban.formattedMd,
-                      })
-                    }
-                    placeholder="可直接粘贴公众号/自媒体正文，或点击上方「导入洗稿 / 创意 / 素材库」一键带入…"
-                  />
+            {editorTab === 'source' ? (
+              <>
+                <textarea
+                  ref={sourceTextareaRef}
+                  className="paiban-editor-textarea"
+                  aria-label="待排版原始文稿"
+                  readOnly={paiban.generating}
+                  value={paiban.sourceText}
+                  onChange={(ev) => {
+                    const v = ev.target.value;
+                    rememberCursor('source', ev.target);
+                    setPaiban({
+                      sourceText: v,
+                      formattedMd:
+                        !paiban.formattedMd || paiban.formattedMd === paiban.sourceText ? v : paiban.formattedMd,
+                    });
+                  }}
+                  onSelect={(ev) => rememberCursor('source', ev.currentTarget)}
+                  onKeyUp={(ev) => rememberCursor('source', ev.currentTarget)}
+                  onClick={(ev) => rememberCursor('source', ev.currentTarget)}
+                  placeholder="粘贴公众号 / 自媒体正文，或点左上角导入文稿；可在光标处点「插入图片」批量插入素材库或本地图片…"
+                />
 
-                  {/* 原始文稿专属底部栏：首次 AI 智能排版（原稿保真 / 轻润色节奏） */}
-                  <div className="paiban-ai-bar">
-                    <div className="paiban-theme-link-tip">
-                      <span>
-                        已联动主题 <b>「{activeTheme.name}」</b> · {themeGuide.summary}
-                      </span>
+                {/* 原始文稿底部操作区：原稿保真/轻润色 + AI 智能排版 + AI 自由设计 */}
+                <div className="paiban-ai-bar">
+                  <div className="paiban-ai-row">
+                    <div className="paiban-mode-switch" role="group" aria-label="排版模式">
                       <button
                         type="button"
-                        className="paiban-link-btn"
-                        onClick={() => setPromptInfoOpen(true)}
+                        className={paiban.mode === 'preserve' ? 'active' : ''}
+                        onClick={() => setPaiban({ mode: 'preserve' })}
                       >
-                        查看排版提示词
+                        原稿保真
+                      </button>
+                      <button
+                        type="button"
+                        className={paiban.mode === 'polish' ? 'active' : ''}
+                        onClick={() => setPaiban({ mode: 'polish' })}
+                      >
+                        轻润色节奏
                       </button>
                     </div>
-                    <div className="paiban-ai-row">
-                      <div className="paiban-mode-switch" role="group" aria-label="排版模式">
-                        <button
-                          type="button"
-                          className={paiban.mode === 'preserve' ? 'active' : ''}
-                          onClick={() => setPaiban({ mode: 'preserve' })}
-                        >
-                          原稿保真
-                        </button>
-                        <button
-                          type="button"
-                          className={paiban.mode === 'polish' ? 'active' : ''}
-                          onClick={() => setPaiban({ mode: 'polish' })}
-                        >
-                          轻润色节奏
-                        </button>
-                      </div>
-                      <Input
-                        size="sm"
-                        aria-label="额外排版要求"
-                        value={paiban.instruction}
-                        onValueChange={(v) => setPaiban({ instruction: v })}
-                        placeholder="可选：多用步骤卡片 / 控制在 4 节内 / 结尾加互动…"
-                        style={{ flex: 1 }}
-                      />
-                    </div>
-                    <div className="paiban-ai-actions">
-                      <span className="tiny" style={{ color: 'var(--text-3)' }}>
-                        {selectedAssets.length > 0
-                          ? `已勾选 ${selectedAssets.length} 张配图，AI 将结合主题自动分节并落位插图`
-                          : '使用独立「公众号排版专家提示词」并复用当前文本模型'}
-                      </span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {paiban.generating && (
-                          <Button size="sm" variant="flat" color="warning" onPress={stopAndAcceptCurrent}>
-                            停止并采用
-                          </Button>
-                        )}
-                        <Button
-                          color="primary"
-                          size="sm"
-                          isLoading={paiban.generating}
-                          isDisabled={paiban.generating || !(paiban.sourceText || paiban.formattedMd).trim()}
-                          onPress={() => void runAiPaiban()}
-                        >
-                          <Icon name="spark" className="ic" size={14} />{' '}
-                          {paiban.generating ? 'AI 正在排版…' : 'AI 智能排版'}
+                    <Input
+                      size="sm"
+                      aria-label="额外排版要求"
+                      value={paiban.instruction}
+                      onValueChange={(v) => setPaiban({ instruction: v })}
+                      placeholder="可选补充要求，如：多用步骤卡片 / 结尾加互动引导…"
+                      style={{ flex: 1 }}
+                    />
+                  </div>
+                  <div className="paiban-ai-actions">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {paiban.generating && (
+                        <Button size="sm" variant="flat" color="warning" onPress={stopAndAcceptCurrent}>
+                          停止并采用
                         </Button>
-                      </div>
+                      )}
                     </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <Textarea
-                    ref={mdTextareaRef}
-                    aria-label="公众号排版 Markdown 源码"
-                    minRows={10}
-                    maxRows={16}
-                    value={paiban.generating ? streamDraft || paiban.formattedMd : paiban.formattedMd}
-                    isReadOnly={paiban.generating}
-                    onValueChange={(v) => setPaiban({ formattedMd: v })}
-                    placeholder="AI 排版结果将流式写入此处；你也可以直接编辑 Markdown 或点击下方快捷组件，右侧 0 毫秒同步渲染…"
-                  />
-                  <div className="paiban-snippets">
-                    {SNIPPETS.map((s) => (
-                      <button
-                        key={s.label}
-                        type="button"
-                        className="paiban-snippet-btn"
-                        disabled={paiban.generating}
-                        onClick={() => insertIntoMarkdown(s.code)}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* 排版源码专属底部栏：基于当前源码定向 AI 优化 */}
-                  <div className="paiban-ai-bar">
-                    <div className="paiban-theme-link-tip">
-                      <span>
-                        当前源码优化（基于现有排版局部调整，保留其余卡片与图片）
-                      </span>
-                      <button
-                        type="button"
-                        className="paiban-link-btn"
-                        onClick={() => setPromptInfoOpen(true)}
-                      >
-                        联动规则
-                      </button>
-                    </div>
-                    <div className="paiban-ai-row">
-                      <Input
-                        size="sm"
-                        aria-label="排版优化意见"
-                        value={optimizeHint}
-                        onValueChange={setOptimizeHint}
-                        isDisabled={paiban.generating}
-                        placeholder="不满意？输入修改意见，例：把三步操作改成 :::steps 步骤卡片、小标题更抓人…"
-                        style={{ flex: 1 }}
-                        onKeyDown={(ev) => {
-                          if (ev.key === 'Enter' && !paiban.generating && optimizeHint.trim()) {
-                            void runAiOptimize();
-                          }
-                        }}
-                      />
-                    </div>
-                    <div className="paiban-ai-actions">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <Button
                         size="sm"
                         variant="bordered"
                         className="topic-outline-button"
+                        isLoading={paiban.generating && generatingKind === 'free'}
                         isDisabled={paiban.generating || !(paiban.sourceText || paiban.formattedMd).trim()}
-                        onPress={() => void runAiPaiban()}
-                        title="依据当前右侧选中的主题骨架，重新编排整篇原始文稿"
+                        onPress={() => void runAiPaiban(true)}
+                        title="不套用固定模板，由 AI 根据文章内容自主组合配色、布局与全套语义容器"
                       >
-                        <Icon name="refresh" className="ic" size={13} /> 按「{activeTheme.name}」重排
+                        <Icon name="wand" className="ic" size={14} /> AI 自由设计
                       </Button>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {paiban.generating && (
-                          <Button size="sm" variant="flat" color="warning" onPress={stopAndAcceptCurrent}>
-                            停止并采用
-                          </Button>
-                        )}
-                        <Button
-                          color="primary"
-                          size="sm"
-                          isLoading={paiban.generating}
-                          isDisabled={paiban.generating || !optimizeHint.trim() || !(paiban.formattedMd || paiban.sourceText).trim()}
-                          onPress={() => void runAiOptimize()}
-                        >
-                          <Icon name="wand" className="ic" size={14} />{' '}
-                          {paiban.generating
-                            ? generatingKind === 'optimize'
-                              ? 'AI 正在优化…'
-                              : 'AI 正在排版…'
-                            : 'AI 优化排版'}
-                        </Button>
-                      </div>
+                      <Button
+                        color="primary"
+                        size="sm"
+                        isLoading={paiban.generating && generatingKind === 'format'}
+                        isDisabled={paiban.generating || !(paiban.sourceText || paiban.formattedMd).trim()}
+                        onPress={() => void runAiPaiban(false)}
+                      >
+                        <Icon name="spark" className="ic" size={14} /> AI 智能排版
+                      </Button>
                     </div>
                   </div>
-                </>
-              )}
-            </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <textarea
+                  ref={mdTextareaRef}
+                  className="paiban-editor-textarea"
+                  aria-label="公众号排版 Markdown 源码"
+                  readOnly={paiban.generating}
+                  value={paiban.generating ? streamDraft || paiban.formattedMd : paiban.formattedMd}
+                  onChange={(ev) => {
+                    rememberCursor('markdown', ev.target);
+                    setPaiban({ formattedMd: ev.target.value });
+                  }}
+                  onSelect={(ev) => rememberCursor('markdown', ev.currentTarget)}
+                  onKeyUp={(ev) => rememberCursor('markdown', ev.currentTarget)}
+                  onClick={(ev) => rememberCursor('markdown', ev.currentTarget)}
+                  placeholder="AI 排版结果将流式写入此处；选中文字后点下方容器按钮可直接包裹，或在光标处精准插入…"
+                />
+
+                {/* 全套语义容器快捷插入（精准插入光标位置 / 包裹选中文本） */}
+                <div className="paiban-snippets" title="点击插入至光标处；先选中文字可直接套用容器包裹">
+                  {CONTAINER_SNIPPETS.map((s) => (
+                    <button
+                      key={s.label}
+                      type="button"
+                      className="paiban-snippet-btn"
+                      disabled={paiban.generating}
+                      onMouseDown={(ev) => ev.preventDefault()}
+                      onClick={() => insertAtCursor('markdown', s.build)}
+                    >
+                      + {s.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* 排版源码底部操作区：定向 AI 优化 */}
+                <div className="paiban-ai-bar">
+                  <div className="paiban-ai-row">
+                    <Input
+                      size="sm"
+                      aria-label="排版优化意见"
+                      value={optimizeHint}
+                      onValueChange={setOptimizeHint}
+                      isDisabled={paiban.generating}
+                      placeholder="输入优化意见，例：把小提醒改成警告提示框、把三步操作改成步骤卡片…"
+                      style={{ flex: 1 }}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' && !paiban.generating && optimizeHint.trim()) {
+                          void runAiOptimize();
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className="paiban-ai-actions">
+                    <Button
+                      size="sm"
+                      variant="bordered"
+                      className="topic-outline-button"
+                      isDisabled={paiban.generating || !(paiban.sourceText || paiban.formattedMd).trim()}
+                      onPress={() => void runAiPaiban(false)}
+                    >
+                      <Icon name="refresh" className="ic" size={13} /> 按当前主题重排
+                    </Button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      {paiban.generating && (
+                        <Button size="sm" variant="flat" color="warning" onPress={stopAndAcceptCurrent}>
+                          停止并采用
+                        </Button>
+                      )}
+                      <Button
+                        color="primary"
+                        size="sm"
+                        isLoading={paiban.generating && generatingKind === 'optimize'}
+                        isDisabled={
+                          paiban.generating ||
+                          !optimizeHint.trim() ||
+                          !(paiban.formattedMd || paiban.sourceText).trim()
+                        }
+                        onPress={() => void runAiOptimize()}
+                      >
+                        <Icon name="wand" className="ic" size={14} /> AI 优化排版
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* 右卡：38 套主题画廊 + 微信公众号实时预览（与左卡严格等高） */}
+        <div className="panel paiban-equal-panel paiban-preview-panel">
+          <div className="panel-head">
+            <h3>
+              <Icon name="eye" className="ic" size={17} /> 公众号实时预览
+              <span className="paiban-theme-active-chip">
+                <i style={{ background: activeTheme.colors.accent }} />
+                {activeTheme.name}
+              </span>
+            </h3>
+            <div className="spacer" />
+            <Button
+              size="sm"
+              variant="bordered"
+              className="topic-outline-button"
+              onPress={() => setGalleryModalOpen(true)}
+            >
+              <Icon name="layers" className="ic" size={14} /> 全部 38 套主题
+            </Button>
           </div>
 
-          {/* 图片素材勾选池：自动聚合 出图 + 素材库图片 + 本地上传 */}
-          <div className="panel">
-            <div className="panel-head">
-              <h3>
-                <Icon name="image" className="ic" size={17} /> 配图素材池
-                {selectedAssets.length > 0 && (
-                  <span className="paiban-count-badge">已选 {selectedAssets.length}</span>
-                )}
-              </h3>
-              <div className="spacer" />
-              <div className="paiban-mini-tabs">
+          <div className="paiban-theme-strip-wrap">
+            {/* 契合推荐主题条 */}
+            <div className="paiban-recommend-row">
+              <span className="paiban-recommend-label">
+                <Icon name="spark" className="ic" size={12} /> 契合推荐
+              </span>
+              {recommendedThemes.map((rec) => {
+                const isActive = !paiban.customOverride && rec.theme.id === paiban.themeId;
+                return (
+                  <button
+                    key={rec.theme.id}
+                    type="button"
+                    className={`paiban-recommend-chip ${isActive ? 'active' : ''}`}
+                    title={rec.reason}
+                    onClick={() => selectTheme(rec.theme.id)}
+                  >
+                    <i style={{ background: rec.theme.colors.accent }} />
+                    <span>{rec.theme.name}</span>
+                    <em>{rec.reason}</em>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="paiban-group-pills">
+              <button
+                type="button"
+                className={themeGroup === 'all' ? 'active' : ''}
+                onClick={() => setThemeGroup('all')}
+              >
+                全部 ({WECHAT_THEMES.length})
+              </button>
+              {WECHAT_THEME_GROUPS.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  className={themeGroup === g.id ? 'active' : ''}
+                  onClick={() => setThemeGroup(g.id)}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="paiban-theme-scroller" ref={themeScrollerRef}>
+              {visibleThemes.map((t) => {
+                const isActive = !paiban.customOverride && t.id === paiban.themeId;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`paiban-theme-pill ${isActive ? 'active' : ''}`}
+                    title={t.description}
+                    onClick={() => selectTheme(t.id)}
+                  >
+                    <span
+                      className="paiban-swatch"
+                      style={{
+                        background: t.colors.accent,
+                        boxShadow: `inset 0 0 0 2px ${t.colors.background || '#ffffff'}`,
+                      }}
+                    />
+                    <span className="paiban-theme-name">{t.name}</span>
+                    {t.layout && <span className="paiban-theme-layout">{t.layout}</span>}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 阅读参数微调条：字号 / 字体 / 设备宽度 / 暗夜模拟 */}
+            <div className="paiban-controls-row">
+              <div className="paiban-ctrl-group">
+                <span className="tiny">字号</span>
+                {([15, 16, 17] as FontSizePreset[]).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    className={paiban.fontSize === sz ? 'active' : ''}
+                    onClick={() => setPaiban({ fontSize: sz })}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+              <div className="paiban-ctrl-group">
+                <span className="tiny">字体</span>
                 {(
                   [
-                    ['all', '全部'],
-                    ['chutu', '出图'],
-                    ['library', '素材库'],
-                  ] as const
-                ).map(([key, label]) => (
+                    ['default', '默认'],
+                    ['serif', '宋体'],
+                    ['kaiti', '楷体'],
+                    ['rounded', '圆体'],
+                  ] as [FontFamilyPreset, string][]
+                ).map(([ff, label]) => (
                   <button
-                    key={key}
+                    key={ff}
                     type="button"
-                    className={assetFilter === key ? 'active' : ''}
-                    onClick={() => setAssetFilter(key)}
+                    className={paiban.fontFamily === ff ? 'active' : ''}
+                    onClick={() => setPaiban({ fontFamily: ff })}
                   >
                     {label}
                   </button>
                 ))}
               </div>
-              <label className="paiban-upload-chip">
-                <Icon name="plus" className="ic" size={13} /> 上传
-                <input type="file" accept="image/*" multiple onChange={handleUploadImage} hidden />
-              </label>
+              <div className="spacer" />
+              <div className="paiban-ctrl-group">
+                <button
+                  type="button"
+                  className={paiban.previewDevice === 'mobile' ? 'active' : ''}
+                  onClick={() => setPaiban({ previewDevice: 'mobile' })}
+                >
+                  <Icon name="smartphone" className="ic" size={13} /> 手机
+                </button>
+                <button
+                  type="button"
+                  className={paiban.previewDevice === 'desktop' ? 'active' : ''}
+                  onClick={() => setPaiban({ previewDevice: 'desktop' })}
+                >
+                  <Icon name="monitor" className="ic" size={13} /> 宽屏
+                </button>
+                <button
+                  type="button"
+                  className={paiban.darkPreview ? 'active' : ''}
+                  onClick={() => setPaiban({ darkPreview: !paiban.darkPreview })}
+                >
+                  <Icon name={paiban.darkPreview ? 'moon' : 'sun'} className="ic" size={13} /> 暗夜
+                </button>
+              </div>
             </div>
+          </div>
 
-            <div className="panel-body">
-              {filteredAssets.length === 0 ? (
-                <div className="paiban-asset-empty">
-                  <span>暂无可用图片素材，可前往「出图」生成、同步本地素材库，或点右上角上传本地图片。</span>
+          {paiban.generating && (
+            <div className="paiban-streaming-bar">
+              <Spinner size="sm" color="primary" />
+              <span>
+                {generatingKind === 'optimize'
+                  ? 'AI 正在按意见优化排版…'
+                  : generatingKind === 'free'
+                    ? 'AI 正在自由组合版式与语义容器…'
+                    : `AI 正在按「${activeTheme.name}」编排结构与容器…`}
+              </span>
+              <button type="button" className="paiban-link-btn" onClick={stopAndAcceptCurrent}>
+                停止并采用
+              </button>
+            </div>
+          )}
+
+          {/* 独立滚轮滚动预览画布 */}
+          <div className={`paiban-stage ${paiban.darkPreview ? 'is-dark' : ''}`}>
+            {activeMarkdown.trim() ? (
+              <div className={`paiban-canvas-shell ${paiban.previewDevice}`}>
+                {paiban.previewDevice === 'mobile' && (
+                  <div className={`paiban-phone-bar ${paiban.darkPreview ? 'is-dark' : ''}`}>
+                    <span>9:41</span>
+                    <strong>微信公众号预览</strong>
+                    <span>•••</span>
+                  </div>
+                )}
+                <div
+                  className="paiban-canvas-body"
+                  dangerouslySetInnerHTML={{ __html: rendered.html }}
+                />
+              </div>
+            ) : (
+              <div className="paiban-empty-stage">
+                <Icon name="layout" className="ic" size={38} />
+                <h4>新媒体公众号排版</h4>
+                <p>
+                  导入「洗稿 / 创意 / 素材库」文稿，一键使用推荐主题或「AI 自由设计」自动套用全套微信语义容器，复制即贴进公众号后台。
+                </p>
+                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                  <Button size="sm" color="primary" onPress={() => setImportModalOpen(true)}>
+                    导入文稿
+                  </Button>
                   <Button
                     size="sm"
                     variant="bordered"
                     className="topic-outline-button"
-                    onPress={() => setView('chutu')}
+                    onPress={loadDemo}
                   >
-                    去出图模块
+                    载入示例
                   </Button>
                 </div>
-              ) : (
-                <div className="paiban-asset-grid">
-                  {filteredAssets.map((asset) => {
-                    const order = paiban.selectedAssetIds.indexOf(asset.id);
-                    const checked = order >= 0;
-                    return (
-                      <div
-                        key={asset.id}
-                        className={`paiban-asset-card ${checked ? 'checked' : ''}`}
-                        onClick={() => toggleAsset(asset.id)}
-                      >
-                        <div className="paiban-asset-thumb">
-                          {asset.src ? (
-                            <img src={asset.src} alt={asset.name} />
-                          ) : (
-                            <div className="paiban-asset-loading">
-                              <Spinner size="sm" />
-                            </div>
-                          )}
-                          <span className={`paiban-asset-check ${checked ? 'on' : ''}`}>
-                            {checked ? order + 1 : ''}
-                          </span>
-                          <span className="paiban-asset-tag">
-                            {asset.source === 'chutu' ? '出图' : asset.source === 'upload' ? '本地' : '素材库'}
-                          </span>
-                        </div>
-                        <div className="paiban-asset-meta">
-                          <span className="paiban-asset-name" title={asset.name}>
-                            {asset.name}
-                          </span>
-                          <button
-                            type="button"
-                            className="paiban-asset-insert"
-                            title="直接插入到排版源码末尾"
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              insertImageManually(asset);
-                            }}
-                          >
-                            插入
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* 已选图片的自定义图注说明（帮 AI 找准落位） */}
-              {selectedAssets.length > 0 && (
-                <div className="paiban-selected-captions">
-                  <div className="tiny" style={{ color: 'var(--text-3)', marginBottom: 6 }}>
-                    已勾选 {selectedAssets.length} 张图（可补充简短场景说明，AI 排版时会精准匹配段落）：
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {selectedAssets.map((asset, idx) => (
-                      <div key={asset.id} className="paiban-caption-row">
-                        <span className="paiban-caption-idx">{idx + 1}</span>
-                        <span className="paiban-caption-file" title={asset.name}>
-                          {asset.name}
-                        </span>
-                        <Input
-                          size="sm"
-                          aria-label={`图片 ${asset.name} 说明`}
-                          value={paiban.assetCaptions[asset.id] || ''}
-                          onValueChange={(v) =>
-                            setPaiban({
-                              assetCaptions: { ...paiban.assetCaptions, [asset.id]: v },
-                            })
-                          }
-                          placeholder="如：放在效率对比数据后作为主视觉"
-                          style={{ flex: 1 }}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 右栏：38 套主题画廊 + 微信公众号可独立滚动实时预览 */}
-        <div className="paiban-right">
-          <div className="panel paiban-preview-panel">
-            <div className="panel-head">
-              <h3>
-                <Icon name="eye" className="ic" size={17} /> 公众号实时预览
-                <span className="paiban-theme-active-chip">
-                  <i style={{ background: activeTheme.colors.accent }} />
-                  {activeTheme.name}
-                </span>
-              </h3>
-              <div className="spacer" />
-              <Button
-                size="sm"
-                variant="bordered"
-                className="topic-outline-button"
-                onPress={() => setGalleryModalOpen(true)}
-              >
-                <Icon name="layers" className="ic" size={14} /> 全部 38 套主题
-              </Button>
-            </div>
-
-            {/* 主题分组 + 智能推荐 + 快捷主题切换条 */}
-            <div className="paiban-theme-strip-wrap">
-              {/* 契合本文推荐主题条 */}
-              <div className="paiban-recommend-row">
-                <span className="paiban-recommend-label">
-                  <Icon name="spark" className="ic" size={12} /> 契合推荐
-                </span>
-                {recommendedThemes.map((rec) => {
-                  const isActive = rec.theme.id === paiban.themeId;
-                  return (
-                    <button
-                      key={rec.theme.id}
-                      type="button"
-                      className={`paiban-recommend-chip ${isActive ? 'active' : ''}`}
-                      title={rec.reason}
-                      onClick={() => setPaiban({ themeId: rec.theme.id })}
-                    >
-                      <i style={{ background: rec.theme.colors.accent }} />
-                      <span>{rec.theme.name}</span>
-                      <em>{rec.reason}</em>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="paiban-group-pills">
-                <button
-                  type="button"
-                  className={themeGroup === 'all' ? 'active' : ''}
-                  onClick={() => setThemeGroup('all')}
-                >
-                  全部 ({WECHAT_THEMES.length})
-                </button>
-                {WECHAT_THEME_GROUPS.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    className={themeGroup === g.id ? 'active' : ''}
-                    onClick={() => setThemeGroup(g.id)}
-                  >
-                    {g.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="paiban-theme-scroller" ref={themeScrollerRef}>
-                {visibleThemes.map((t) => {
-                  const isActive = t.id === paiban.themeId;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`paiban-theme-pill ${isActive ? 'active' : ''}`}
-                      title={t.description}
-                      onClick={() => setPaiban({ themeId: t.id })}
-                    >
-                      <span
-                        className="paiban-swatch"
-                        style={{
-                          background: t.colors.accent,
-                          boxShadow: `inset 0 0 0 2px ${t.colors.background || '#ffffff'}`,
-                        }}
-                      />
-                      <span className="paiban-theme-name">{t.name}</span>
-                      {t.layout && <span className="paiban-theme-layout">{t.layout}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* 阅读参数微调条：字号 / 字体 / 设备宽度 / 暗夜模拟 */}
-              <div className="paiban-controls-row">
-                <div className="paiban-ctrl-group">
-                  <span className="tiny">字号</span>
-                  {([15, 16, 17] as FontSizePreset[]).map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      className={paiban.fontSize === sz ? 'active' : ''}
-                      onClick={() => setPaiban({ fontSize: sz })}
-                    >
-                      {sz}
-                    </button>
-                  ))}
-                </div>
-                <div className="paiban-ctrl-group">
-                  <span className="tiny">字体</span>
-                  {(
-                    [
-                      ['default', '默认'],
-                      ['serif', '宋体'],
-                      ['kaiti', '楷体'],
-                      ['rounded', '圆体'],
-                    ] as [FontFamilyPreset, string][]
-                  ).map(([ff, label]) => (
-                    <button
-                      key={ff}
-                      type="button"
-                      className={paiban.fontFamily === ff ? 'active' : ''}
-                      onClick={() => setPaiban({ fontFamily: ff })}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <div className="spacer" />
-                <div className="paiban-ctrl-group">
-                  <button
-                    type="button"
-                    className={paiban.previewDevice === 'mobile' ? 'active' : ''}
-                    title="手机端宽度 (414px)"
-                    onClick={() => setPaiban({ previewDevice: 'mobile' })}
-                  >
-                    <Icon name="smartphone" className="ic" size={13} /> 手机
-                  </button>
-                  <button
-                    type="button"
-                    className={paiban.previewDevice === 'desktop' ? 'active' : ''}
-                    title="PC 微信宽度 (677px)"
-                    onClick={() => setPaiban({ previewDevice: 'desktop' })}
-                  >
-                    <Icon name="monitor" className="ic" size={13} /> 宽屏
-                  </button>
-                  <button
-                    type="button"
-                    className={paiban.darkPreview ? 'active' : ''}
-                    title="模拟微信客户端暗黑模式"
-                    onClick={() => setPaiban({ darkPreview: !paiban.darkPreview })}
-                  >
-                    <Icon name={paiban.darkPreview ? 'moon' : 'sun'} className="ic" size={13} /> 暗夜
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {paiban.generating && (
-              <div className="paiban-streaming-bar">
-                <Spinner size="sm" color="primary" />
-                <span>
-                  {generatingKind === 'optimize'
-                    ? `AI 正在按修改意见优化「${activeTheme.name}」排版源码…`
-                    : `AI 正在联动「${activeTheme.name}（${themeGuide.layoutLabel}）」实时编排结构与配图…`}
-                </span>
-                <button type="button" className="paiban-link-btn" onClick={stopAndAcceptCurrent}>
-                  停止并采用
-                </button>
               </div>
             )}
+          </div>
 
-            {/* 公众号实时预览画布（独立滚轮滚动，绝不裁切底部内容） */}
-            <div className={`paiban-stage ${paiban.darkPreview ? 'is-dark' : ''}`}>
-              {activeMarkdown.trim() ? (
-                <div className={`paiban-canvas-shell ${paiban.previewDevice}`}>
-                  {paiban.previewDevice === 'mobile' && (
-                    <div className={`paiban-phone-bar ${paiban.darkPreview ? 'is-dark' : ''}`}>
-                      <span>9:41</span>
-                      <strong>微信公众号预览</strong>
-                      <span>•••</span>
-                    </div>
-                  )}
-                  <div
-                    className="paiban-canvas-body"
-                    dangerouslySetInnerHTML={{ __html: rendered.html }}
-                  />
-                </div>
-              ) : (
-                <div className="paiban-empty-stage">
-                  <Icon name="layout" className="ic" size={38} />
-                  <h4>新媒体公众号排版工作台</h4>
-                  <p>
-                    支持一键导入「洗稿 / 创意」文案、勾选「出图 / 素材库」配图，由 AI 自动联动 38 套主题骨架与语义卡片模板，复制即贴进微信公众号后台。
-                  </p>
-                  <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                    <Button size="sm" color="primary" onPress={() => setImportModalOpen(true)}>
-                      导入现有文稿
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="bordered"
-                      className="topic-outline-button"
-                      onPress={loadDemo}
-                    >
-                      载入排版示例体验
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="paiban-preview-footer">
-              <span>
-                主题：<b>{activeTheme.name}</b> · {themeGuide.layoutLabel}
-              </span>
-              <span className="paiban-stats">
-                {rendered.wordCount} 字 · {rendered.imageCount} 图
-                {rendered.footnoteCount > 0 ? ` · ${rendered.footnoteCount} 外链脚注` : ''}
-              </span>
-            </div>
+          <div className="paiban-preview-footer">
+            <span>
+              当前样式：<b>{activeTheme.name}</b>
+            </span>
+            <span className="paiban-stats">
+              {rendered.wordCount} 字 · {rendered.imageCount} 图
+              {rendered.footnoteCount > 0 ? ` · ${rendered.footnoteCount} 外链脚注` : ''}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* 排版提示词与主题联动说明弹窗 */}
-      <Modal isOpen={promptInfoOpen} onOpenChange={setPromptInfoOpen} size="2xl" scrollBehavior="inside">
+      {/* 插入图片弹窗（仅素材库 + 本地上传，支持多选批量插入到光标位置） */}
+      <Modal isOpen={imageModalOpen} onOpenChange={setImageModalOpen} size="3xl" scrollBehavior="inside">
         <ModalContent>
           {(onClose) => (
             <>
-              <ModalHeader>AI 排版提示词与主题卡片联动说明</ModalHeader>
-              <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="paiban-info-callout">
-                  <strong>不会走洗稿改写提示词！</strong>
-                  <p>
-                    排版模块仅复用「设置 → 文字改写」里配置的<b>文本大模型通道与密钥</b>，后端执行的是完全独立的
-                    <b>「微信公众号视觉排版总监」专属 System Prompt</b>，并会把你右侧当前选中的主题骨架与推荐卡片实时注入。
-                  </p>
-                </div>
-
-                <div>
-                  <div className="paiban-modal-sec-title">
-                    当前联动主题：{activeTheme.name}（{themeGuide.layoutLabel}）
-                  </div>
-                  <div className="paiban-recommended-cards">
-                    {themeGuide.recommendedCards.map((c) => (
-                      <span key={c} className="paiban-card-tag">
-                        {c}
-                      </span>
+              <ModalHeader style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span>插入配图（素材库 / 本地上传）</span>
+                {selectedAssets.length > 0 && (
+                  <span className="paiban-count-badge">已选 {selectedAssets.length} 张</span>
+                )}
+              </ModalHeader>
+              <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div className="paiban-mini-tabs">
+                    {(
+                      [
+                        ['all', '全部'],
+                        ['library', '素材库'],
+                        ['upload', '本地上传'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={assetFilter === key ? 'active' : ''}
+                        onClick={() => setAssetFilter(key)}
+                      >
+                        {label}
+                      </button>
                     ))}
                   </div>
-                  <pre className="paiban-prompt-pre">{themeGuide.promptText}</pre>
+                  <label className="paiban-upload-chip">
+                    <Icon name="plus" className="ic" size={13} /> 上传本地图片（可多选）
+                    <input type="file" accept="image/*" multiple onChange={handleUploadImage} hidden />
+                  </label>
+                  <div className="spacer" />
+                  {selectedAssets.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="light"
+                      onPress={() => setPaiban({ selectedAssetIds: [] })}
+                    >
+                      清空勾选
+                    </Button>
+                  )}
                 </div>
 
-                <div>
-                  <div className="paiban-modal-sec-title">核心联动机制</div>
-                  <ul className="paiban-info-list">
-                    <li>
-                      <b>卡片流主题（暖光卡片 / 苹果极简 / 赛博霓虹）</b>：每个 <code>##</code> 二级章节会被渲染成独立圆角视觉卡片，AI 会自动把正文拆为 3~5 张精华卡片。
-                    </li>
-                    <li>
-                      <b>时间轴主题（时间线·翠绿）</b>：每个 <code>##</code> 自动带时间节点圆点与垂直连线，AI 会按步骤/阶段脉络编排。
-                    </li>
-                    <li>
-                      <b>杂志头图主题（英雄·靛紫 / 暗色沉浸 / 极简留白·禅）</b>：<code>#</code> 主标题自动渲染为头版 Hero，AI 会优先搭配 <code>:::intro</code> 卷首导语与 <code>:::quote</code> 金句卡。
-                    </li>
-                    <li>
-                      <b>自动序号主题（数据简报）</b>：渲染器自动给 <code>##</code> 加编号徽章，AI 会自动避免手动重复编号，并优先提炼 <code>:::stat</code> 数据指标卡和表格。
-                    </li>
-                  </ul>
-                </div>
+                {filteredAssets.length === 0 ? (
+                  <div className="paiban-asset-empty">
+                    <span>暂无图片素材，可点击上方「上传本地图片」，或在本地素材库的「图片」文件夹存入图片后刷新。</span>
+                  </div>
+                ) : (
+                  <div className="paiban-asset-grid modal-grid">
+                    {filteredAssets.map((asset) => {
+                      const order = paiban.selectedAssetIds.indexOf(asset.id);
+                      const checked = order >= 0;
+                      return (
+                        <div
+                          key={asset.id}
+                          className={`paiban-asset-card ${checked ? 'checked' : ''}`}
+                          onClick={() => toggleAsset(asset.id)}
+                        >
+                          <div className="paiban-asset-thumb">
+                            {asset.src ? (
+                              <img src={asset.src} alt={asset.name} />
+                            ) : (
+                              <div className="paiban-asset-loading">
+                                <Spinner size="sm" />
+                              </div>
+                            )}
+                            <span className={`paiban-asset-check ${checked ? 'on' : ''}`}>
+                              {checked ? order + 1 : ''}
+                            </span>
+                            <span className="paiban-asset-tag">
+                              {asset.source === 'upload' ? '本地' : '素材库'}
+                            </span>
+                          </div>
+                          <div className="paiban-asset-meta">
+                            <span className="paiban-asset-name" title={asset.name}>
+                              {asset.name}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {selectedAssets.length > 0 && (
+                  <div className="paiban-selected-captions">
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {selectedAssets.map((asset, idx) => (
+                        <div key={asset.id} className="paiban-caption-row">
+                          <span className="paiban-caption-idx">{idx + 1}</span>
+                          <span className="paiban-caption-file" title={asset.name}>
+                            {asset.name}
+                          </span>
+                          <Input
+                            size="sm"
+                            aria-label={`图片 ${asset.name} 图注`}
+                            value={paiban.assetCaptions[asset.id] || ''}
+                            onValueChange={(v) =>
+                              setPaiban({
+                                assetCaptions: { ...paiban.assetCaptions, [asset.id]: v },
+                              })
+                            }
+                            placeholder="可选图注或 AI 自动配图落位说明…"
+                            style={{ flex: 1 }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    {selectedAssets.length >= 2 && (
+                      <div style={{ marginTop: 10 }}>
+                        <Checkbox size="sm" isSelected={insertAsGallery} onValueChange={setInsertAsGallery}>
+                          多图合并为「横向滑动图集画廊」插入
+                        </Checkbox>
+                      </div>
+                    )}
+                  </div>
+                )}
               </ModalBody>
               <ModalFooter>
-                <Button color="primary" size="sm" onPress={onClose}>
-                  知道了
+                <Button variant="light" onPress={onClose}>
+                  取消
+                </Button>
+                <Button
+                  variant="bordered"
+                  className="topic-outline-button"
+                  isDisabled={selectedAssets.length === 0}
+                  onPress={() => {
+                    onClose();
+                    toast(`已保留 ${selectedAssets.length} 张配图，AI 智能排版时将自动匹配段落插入`, 'success');
+                  }}
+                >
+                  交由 AI 自动落位 ({selectedAssets.length})
+                </Button>
+                <Button
+                  color="primary"
+                  isDisabled={selectedAssets.length === 0}
+                  onPress={batchInsertSelectedImagesToCursor}
+                >
+                  批量插入到光标处 ({selectedAssets.length})
                 </Button>
               </ModalFooter>
             </>
@@ -1352,7 +1503,7 @@ export default function Paiban() {
           {(onClose) => (
             <>
               <ModalHeader>
-                公众号主题画廊（共 {WECHAT_THEMES.length} 套 · 源自 xiaohu-wechat-format）
+                公众号主题画廊（共 {WECHAT_THEMES.length} 套）
               </ModalHeader>
               <ModalBody>
                 {WECHAT_THEME_GROUPS.map((g) => {
@@ -1364,14 +1515,14 @@ export default function Paiban() {
                       </div>
                       <div className="paiban-gallery-grid">
                         {list.map((t) => {
-                          const isActive = t.id === paiban.themeId;
+                          const isActive = !paiban.customOverride && t.id === paiban.themeId;
                           return (
                             <button
                               key={t.id}
                               type="button"
                               className={`paiban-gallery-card ${isActive ? 'active' : ''}`}
                               onClick={() => {
-                                setPaiban({ themeId: t.id });
+                                selectTheme(t.id);
                                 onClose();
                               }}
                             >

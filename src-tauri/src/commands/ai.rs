@@ -379,16 +379,28 @@ pub struct PaibanFormatReq {
     pub title: Option<String>,
     /// "preserve"（默认，保真排版，不篡改原意） | "polish"（轻润色排版，优化标题与节奏）
     pub mode: Option<String>,
+    /// true = AI 自由设计（不绑定固定模板，由 AI 自主挑选基础风格、主色调、布局骨架并拼合全部语义容器）
+    pub free_design: Option<bool>,
     pub theme_id: Option<String>,
     pub theme_name: Option<String>,
     pub theme_desc: Option<String>,
     /// 主题布局类型：card / timeline / hero / standard
     pub theme_layout: Option<String>,
-    /// 当前选中主题的精细联动排版策略（卡片推荐、H2 编号避重、视觉节奏）
+    /// 当前选中主题的精细排版策略（卡片推荐、H2 编号避重、视觉节奏）
     pub theme_guide: Option<String>,
     pub instruction: Option<String>,
     #[serde(default)]
     pub images: Vec<PaibanImageItem>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaibanFormatResp {
+    pub out: String,
+    pub model: String,
+    pub suggested_theme_id: Option<String>,
+    pub custom_accent: Option<String>,
+    pub custom_layout: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -423,48 +435,85 @@ fn strip_outer_markdown_fence(raw: &str) -> String {
 
 fn paiban_container_spec() -> &'static str {
     concat!(
-        "【微信兼容语义容器语法手册（供与当前视觉主题联动使用）】\n",
-        "1. 重点提示/贴士 Callout（支持 [!important] [!tip] [!warning] [!note]）：\n",
-        "   > [!important] 标题\n",
-        "   > 提炼核心结论或提醒\n",
-        "2. 卷首导语/引言卡（适合开篇总览或杂志/Hero主题）：\n",
-        "   :::intro\n",
+        "【全套微信兼容语义容器手册（AI 必须根据正文语义主动识别并套用，不要让重点/步骤/提醒/引言全堆成纯文字！）】\n",
+        "1. 引言/卷首导读卡（文章开头背景、导语、切入点 → 强烈推荐）：\n",
+        "   :::intro[引言]\n",
         "   1~2 句精炼导语\n",
         "   :::\n",
-        "3. 金句卡片：\n",
-        "   :::quote[署名或来源]\n",
-        "   一句值得划线收藏的金句\n",
+        "2. 多类型语义提示框 Callout（遇到以下内容**必须**自动套用）：\n",
+        "   - 「小提醒 / 注意事项 / 避坑 / 切记 / 小贴士」→ `> [!warning] 小提醒` 或 `> [!tip] 实用贴士`\n",
+        "   - 「核心结论 / 关键发现 / 一句话总结」→ `> [!important] 核心洞察`\n",
+        "   - 「补充背景 / 延伸说明」→ `> [!note] 补充说明` 或 `> [!callout] 要点`\n",
+        "   语法示例：\n",
+        "   > [!warning] 小提醒\n",
+        "   > 提醒正文内容\n",
+        "3. 步骤/操作流程卡（遇到「三步/第一步/第二步/操作攻略/教程方法」**必须**自动套用）：\n",
+        "   :::steps[操作步骤]\n",
+        "   第一步 | 具体动作说明\n",
+        "   第二步 | 具体动作说明\n",
         "   :::\n",
-        "4. 数据指标横排卡（文章含 2~3 个明确数字/对比指标时极佳）：\n",
+        "4. 快捷金句卡（提炼值得划线的金句或破局结论）：\n",
+        "   - 白底轻阴影金句卡：`>> 一句精炼金句`\n",
+        "   - 居中顶线高亮金句卡：`>>> 一句高光金句`\n",
+        "   - 带署名大引号金句卡：\n",
+        "     :::quote[署名或来源]\n",
+        "     金句正文\n",
+        "     :::\n",
+        "5. 数据指标横排卡（文章含 2~3 个明确数字/对比指标时适用）：\n",
         "   :::stat\n",
         "   99% | 指标说明一\n",
         "   3 步 | 指标说明二\n",
         "   :::\n",
-        "5. 步骤/方法论卡片（操作攻略、教程、避坑清单极佳）：\n",
-        "   :::steps[步骤总标题]\n",
-        "   第一步 | 清晰动作说明\n",
-        "   第二步 | 清晰动作说明\n",
-        "   :::\n",
-        "6. 双列对比卡片（前后对比、方案优劣对比）：\n",
+        "6. 双列对比卡（前后对比、优劣方案对比）：\n",
         "   :::compare[对比标题]\n",
-        "   传统做法 | 问题或局限\n",
+        "   传统做法 | 痛点或局限\n",
         "   推荐做法 | 优势或效果\n",
         "   :::\n",
-        "7. 时间线卡片（阶段演进、复盘过程）：\n",
+        "7. 时间线卡（阶段演进、历程复盘）：\n",
         "   :::timeline[时间脉络]\n",
         "   阶段一 | 关键节点内容\n",
         "   阶段二 | 关键节点内容\n",
         "   :::\n",
-        "8. 访谈/对话气泡（文章确含问答或多人观点碰撞时使用）：\n",
+        "8. 访谈/对话气泡（文章确含问答或多人对话时使用）：\n",
         "   :::dialogue[对话主题]\n",
         "   提问者: 内容\n",
         "   受访者: 内容\n",
         "   :::\n",
-        "9. 文末寄语/互动引导卡：\n",
+        "9. 多图横滑画廊（3 张及以上连续配图时适用）：\n",
+        "   :::gallery[图集标题]\n",
+        "   ![图1](asset://id1)\n",
+        "   ![图2](asset://id2)\n",
+        "   :::\n",
+        "10. 文末寄语 / 互动收尾 & 结束符：\n",
         "   :::byline[写在最后]\n",
-        "   简短总结或引导评论互动的话\n",
+        "   总结或引导评论互动的话\n",
+        "   :::\n",
+        "   :::end[觉得有用，点个赞或在看吧]\n",
         "   :::"
     )
+}
+
+fn parse_free_design_header(cleaned: &str) -> (String, Option<String>, Option<String>, Option<String>) {
+    let trimmed = cleaned.trim();
+    if let Some(rest) = trimmed.strip_prefix("<!--") {
+        if let Some(end_idx) = rest.find("-->") {
+            let inside = rest[..end_idx].trim();
+            if let Some(json_str) = inside
+                .strip_prefix("THEME:")
+                .or_else(|| inside.strip_prefix("theme:"))
+            {
+                let body = rest[end_idx + 3..].trim().to_string();
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str.trim()) {
+                    let base = v.get("base").and_then(|x| x.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                    let accent = v.get("accent").and_then(|x| x.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                    let layout = v.get("layout").and_then(|x| x.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                    return (body, base, accent, layout);
+                }
+                return (body, None, None, None);
+            }
+        }
+    }
+    (trimmed.to_string(), None, None, None)
 }
 
 fn format_image_manifest(images: &[PaibanImageItem]) -> String {
@@ -492,38 +541,52 @@ fn format_image_manifest(images: &[PaibanImageItem]) -> String {
 }
 
 #[tauri::command]
-pub async fn paiban_format(app: AppHandle, req: PaibanFormatReq) -> Result<TextOutResp, String> {
+pub async fn paiban_format(app: AppHandle, req: PaibanFormatReq) -> Result<PaibanFormatResp, String> {
     if req.content.trim().is_empty() {
         return Err("待排版正文不能为空".into());
     }
     let is_polish = req.mode.as_deref() == Some("polish");
+    let is_free = req.free_design.unwrap_or(false);
+
     let mode_rule = if is_polish {
         "【排版模式：轻润色节奏】完整保留原文事实与核心观点，可适度打磨过渡句、提炼更有网感的小标题与金句，让微信公众号移动端阅读节奏更抓人。"
     } else {
-        "【排版模式：原稿保真】严格忠于原文事实、观点与用词风格，不凭空编造案例、不删减关键信息，重点通过结构分节、视觉卡片容器、重点加粗与插图落位提升排版高级感。"
+        "【排版模式：原稿保真】严格忠于原文事实、观点与用词风格，不凭空编造案例、不删减关键信息，重点通过结构分节、主动匹配语义容器、重点加粗与插图落位提升排版质感。"
     };
 
     let theme_name = req.theme_name.as_deref().unwrap_or("默认主题").trim();
     let theme_layout = req.theme_layout.as_deref().unwrap_or("standard").trim();
     let theme_guide = req.theme_guide.as_deref().unwrap_or("").trim();
 
-    let mut theme_block = format!("【当前联动视觉主题：{theme_name}（布局骨架：{theme_layout}）】");
-    if !theme_guide.is_empty() {
-        theme_block.push('\n');
-        theme_block.push_str(theme_guide);
-    }
+    let style_block = if is_free {
+        concat!(
+            "【AI 自由视觉设计模式（不套用固定模板）】\n",
+            "请先完整阅读文章体裁与情绪，自行从下方版式基因库中挑选最契合的基础风格、主色调和布局骨架进行拼合设计，并在输出的**第一行**严格按如下 JSON 注释格式声明你的视觉方案：\n",
+            "<!--THEME:{\"base\":\"基础主题ID\",\"accent\":\"#六位十六进制主色\",\"layout\":\"standard|card|timeline|hero\"}-->\n",
+            "可选基础主题 ID 参考：data-report(数据简报), interview(圆桌访谈), notion-doc(极简文档), glass-light(琉璃), kami-ink(纸墨), magazine(杂志), newspaper(报纸), bytedance(字节蓝), sspai(少数派), github(极客代码), warm-card(暖光卡片), apple-gradient(苹果极简), cyber-neon(赛博霓虹), timeline-green(翠绿时间轴), zen-minimal(极简留白禅), hero-purple(英雄靛紫), terracotta(赤陶), mint-fresh(薄荷), chinese(中国风), wechat-native(微信原生)。\n",
+            "从第二行开始直接输出你的精美 Markdown 排版正文！"
+        )
+        .to_string()
+    } else {
+        let mut tb = format!("【当前视觉主题：{theme_name}（布局骨架：{theme_layout}）】");
+        if !theme_guide.is_empty() {
+            tb.push('\n');
+            tb.push_str(theme_guide);
+        }
+        tb
+    };
 
     let system = [
-        "你是资深微信公众号视觉排版总监，专注中文移动端阅读体验，擅长将文稿与指定视觉主题的布局骨架及语义卡片模板深度联动（注意：你是排版编辑，不是洗稿改写机器人）。",
+        "你是顶级微信公众号视觉排版总监，精通中文移动端阅读节奏与全套微信兼容语义容器排版。",
         mode_rule,
-        &theme_block,
+        &style_block,
         "",
-        "【核心排版规范】",
-        "1. 直接输出最终排版 Markdown 正文，禁止任何前言解释、禁止最外层 ```markdown 代码块包裹。",
-        "2. 标题层级：首行给一个吸睛的 `# 主标题`；正文拆成 2~5 个节奏清晰的 `##` 二级小标题（若主题自带自动编号徽章，小标题正文严禁重复写 `01.`/`一、` 等前缀）。",
-        "3. 移动端呼吸感：单段不超过 3~4 句，长段合理拆段；核心观点用 `**加粗**` 提亮，且**中文标点必须放在加粗外部**（如 `**关键结论**，`，禁止 `**关键结论，**`）。",
-        "4. 语义卡片克制且精准：结合上方【当前联动视觉主题】推荐，全文选取最契合的 2~4 处语义容器，切忌机械堆砌、切忌把整篇文章塞进卡片里。",
-        "5. 【图片编排铁律】如果提供了图片素材清单，必须把清单中**每一张**图片都插入到最契合语境的段落之后，严格使用 `![贴合语境的简洁图注](asset://图片ID)`（ID 逐字一致），严禁遗漏或编造外部图片链接。",
+        "【必须遵守的智能排版铁律】",
+        "1. 直接输出最终排版 Markdown（自由设计模式仅首行带 <!--THEME:{...}-->），严禁前言解释，严禁最外层 ```markdown 代码块包裹。",
+        "2. 标题层级：首行给一个吸睛的 `# 主标题`；正文拆成 2~5 个节奏清晰的 `##` 二级小标题。",
+        "3. **主动容器化（最核心价值）**：绝不能把整篇文章只排成平铺直叙的普通段落！仔细扫描正文结构，凡是遇到「开篇引言/背景」「操作步骤/方法流程」「小提醒/注意事项/避坑」「核心洞察/金句」「数据指标」「方案对比」「对话问答」「文末总结互动」，都必须**主动套用**下方最贴合的语义容器（一篇中等长度文章通常应自然融入 2~5 处不同语义容器，有张有弛）。",
+        "4. 移动端呼吸感：单段不超过 3~4 句；关键短语用 `**加粗**` 提亮，中文标点一律放在 `**` 外部（如 `**关键结论**，`）。中文正文统一使用全角中文标点。",
+        "5. 【图片编排铁律】如果原文中已包含 `![...](asset://...)` 或下方提供了待插入的图片素材清单，必须把每一张图片都保留或编排到最契合语境的段落之后，严格保留 `asset://图片ID` 逐字一致，严禁遗漏或编造外部图片链接。",
         "",
         paiban_container_spec(),
     ]
@@ -533,8 +596,10 @@ pub async fn paiban_format(app: AppHandle, req: PaibanFormatReq) -> Result<TextO
     if let Some(title) = req.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         user_parts.push(format!("文章参考标题：{title}"));
     }
-    if let Some(desc) = req.theme_desc.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        user_parts.push(format!("主题视觉气质：{theme_name} — {desc}"));
+    if !is_free {
+        if let Some(desc) = req.theme_desc.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            user_parts.push(format!("主题视觉气质：{theme_name} — {desc}"));
+        }
     }
     user_parts.push(format_image_manifest(&req.images));
     if let Some(inst) = req
@@ -549,9 +614,19 @@ pub async fn paiban_format(app: AppHandle, req: PaibanFormatReq) -> Result<TextO
 
     let user = user_parts.join("\n\n");
     let r = ai_proxy::generate_text_stream(&app, "paiban-out", Some(&system), &user, None).await?;
-    Ok(TextOutResp {
-        out: strip_outer_markdown_fence(&r.text),
+    let stripped = strip_outer_markdown_fence(&r.text);
+    let (body, suggested_theme_id, custom_accent, custom_layout) = if is_free {
+        parse_free_design_header(&stripped)
+    } else {
+        (stripped, None, None, None)
+    };
+
+    Ok(PaibanFormatResp {
+        out: body,
         model: r.model,
+        suggested_theme_id,
+        custom_accent,
+        custom_layout,
     })
 }
 

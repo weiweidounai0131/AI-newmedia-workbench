@@ -161,6 +161,7 @@ export interface CreativeTableRecord {
 export interface AppState {
   view: string;
   theme: 'light' | 'dark';
+  sidebarCollapsed: boolean;
   workflow: WorkflowStatus;
   settings: SettingsSummary | null;
   lib: LibFile[];
@@ -243,6 +244,11 @@ export interface AppState {
     mode: 'preserve' | 'polish';
     instruction: string;
     themeId: string;
+    customOverride: {
+      accent?: string;
+      layout?: 'standard' | 'card' | 'timeline' | 'hero';
+      name?: string;
+    } | null;
     fontSize: 15 | 16 | 17;
     fontFamily: 'default' | 'serif' | 'kaiti' | 'rounded';
     darkPreview: boolean;
@@ -388,6 +394,7 @@ function initialCreative(): AppState['creative'] {
 const initialState: AppState = {
   view: 'home',
   theme: storedTheme(),
+  sidebarCollapsed: localStorage.getItem('nmw_sidebar_collapsed') === '1',
   workflow: initialWorkflow(),
   settings: null,
   lib: [],
@@ -458,6 +465,7 @@ const initialState: AppState = {
     mode: 'preserve',
     instruction: '',
     themeId: 'bytedance',
+    customOverride: null,
     fontSize: 16,
     fontFamily: 'default',
     darkPreview: false,
@@ -528,6 +536,16 @@ export function toggleTheme(): void {
   const next = state.theme === 'dark' ? 'light' : 'dark';
   localStorage.setItem('theme', next);
   setState({ theme: next });
+}
+
+export function toggleSidebar(): void {
+  const next = !state.sidebarCollapsed;
+  try {
+    localStorage.setItem('nmw_sidebar_collapsed', next ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+  setState({ sidebarCollapsed: next });
 }
 
 export function updateWorkflow(step: keyof WorkflowStatus, value = true): void {

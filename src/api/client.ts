@@ -312,6 +312,7 @@ export const api = {
     content: string;
     title?: string;
     mode?: 'preserve' | 'polish';
+    freeDesign?: boolean;
     themeId?: string;
     themeName?: string;
     themeDesc?: string;
@@ -319,7 +320,15 @@ export const api = {
     themeGuide?: string;
     instruction?: string;
     images?: { id: string; name: string; caption?: string }[];
-  }) => tauriInvoke<{ out?: string; model?: string; error?: string }>('paiban_format', { req: body }),
+  }) =>
+    tauriInvoke<{
+      out?: string;
+      model?: string;
+      suggestedThemeId?: string | null;
+      customAccent?: string | null;
+      customLayout?: string | null;
+      error?: string;
+    }>('paiban_format', { req: body }),
   paibanOptimize: (body: {
     markdown: string;
     hint: string;

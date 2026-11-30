@@ -42,12 +42,20 @@ export interface WechatThemeGroup {
 export type FontFamilyPreset = 'default' | 'serif' | 'kaiti' | 'rounded';
 export type FontSizePreset = 15 | 16 | 17;
 
+export interface CustomThemeOverride {
+  accent?: string;
+  layout?: 'standard' | 'card' | 'timeline' | 'hero';
+  name?: string;
+}
+
 export interface FormatRenderOptions {
   themeId: string;
   fontSize?: FontSizePreset;
   fontFamily?: FontFamilyPreset;
   darkPreview?: boolean;
   autoCjkSpacing?: boolean;
+  /** AI 自由设计模式下的动态视觉拼合覆盖（主题色 / 布局骨架） */
+  customOverride?: CustomThemeOverride | null;
   /** 图片占位符映射：例如 { "img-1": "data:image/png;base64,..." } */
   assetMap?: Record<string, { src: string; name?: string }>;
 }
@@ -165,6 +173,85 @@ export function fixCjkBoldPunctuation(md: string): string {
   return md
     .replace(/\*\*([^*\n]+?)([，。！？；：、])\*\*/g, '**$1**$2')
     .replace(/\*\*([“「《（【])([^*\n]+?)([”」》）】])\*\*/g, '$1**$2**$3');
+}
+
+/** 保护代码块/链接/容器语法后，修复中文正文中混杂的半角标点（去 AI 味） */
+export function fixZhHalfWidthPunctuation(md: string): string {
+  const slots: string[] = [];
+  const stash = (m: string) => {
+    const idx = slots.length;
+    slots.push(m);
+    return `\u0003PUNC_${idx}\u0003`;
+  };
+  let s = md
+    .replace(/```[\s\S]*?```/g, stash)
+    .replace(/`[^`\n]+`/g, stash)
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, stash)
+    .replace(/\[[^\]]+\]\([^)]+\)/g, stash)
+    .replace(/https?:\/\/[^\s)>\]]+/g, stash)
+    .replace(/^:::[^\n]*$/gm, stash)
+    .replace(/^>\s*\[!\w+\][^\n]*$/gm, stash);
+
+  s = s
+    .replace(/([\u4e00-\u9fff]),\s*/g, '$1，')
+    .replace(/([\u4e00-\u9fff]);\s*/g, '$1；')
+    .replace(/([\u4e00-\u9fff])\?(?=\s|$|[\u4e00-\u9fff”」])/g, '$1？')
+    .replace(/([\u4e00-\u9fff])!(?=\s|$|[\u4e00-\u9fff”」])/g, '$1！');
+
+  return s.replace(/\u0003PUNC_(\d+)\u0003/g, (_, n) => slots[Number(n)] ?? '');
+}
+
+/** 结合 AI 自由设计覆盖参数合成最终主题对象 */
+export function resolveEffectiveTheme(
+  themeId: string,
+  override?: CustomThemeOverride | null,
+): WechatTheme {
+  const base = getWechatTheme(themeId);
+  if (!override || (!override.accent && !override.layout)) return base;
+  const accent = override.accent && /^#[0-9a-fA-F]{3,8}$/.test(override.accent)
+    ? override.accent
+    : base.colors.accent;
+  const layout =
+    override.layout === 'standard'
+      ? undefined
+      : override.layout || base.layout;
+
+  // 若切换到了 card / timeline / hero 但基础主题缺少配置，从同布局默认主题借用骨架参数
+  const fallbackCard = getWechatTheme('warm-card').card;
+  const fallbackTimeline = getWechatTheme('timeline-green').timeline;
+  const fallbackHero = getWechatTheme('zen-minimal').hero;
+
+  const styles: Record<string, CssPropMap> = {};
+  for (const [k, v] of Object.entries(base.styles || {})) {
+    styles[k] = { ...v };
+  }
+  if (override.accent && accent !== base.colors.accent) {
+    if (styles.strong) styles.strong.color = accent;
+    if (styles.a) styles.a.color = accent;
+    if (styles.h2 && typeof styles.h2.border_left === 'string') {
+      styles.h2.border_left = styles.h2.border_left.replace(/#[0-9a-fA-F]{3,8}/, accent);
+    }
+    if (styles.h2 && typeof styles.h2.border_bottom === 'string') {
+      styles.h2.border_bottom = styles.h2.border_bottom.replace(/#[0-9a-fA-F]{3,8}/, accent);
+    }
+    if (styles.h3 && typeof styles.h3.color === 'string') {
+      styles.h3.color = accent;
+    }
+  }
+
+  return {
+    ...base,
+    name: override.name || `${base.name} · AI自由设计`,
+    layout,
+    card: layout === 'card' ? base.card || fallbackCard : base.card,
+    timeline: layout === 'timeline' ? base.timeline || fallbackTimeline : base.timeline,
+    hero: layout === 'hero' ? base.hero || fallbackHero : base.hero,
+    colors: {
+      ...base.colors,
+      accent,
+    },
+    styles,
+  };
 }
 
 function getEffectiveStyle(
@@ -370,16 +457,67 @@ function renderContainer(kind: string, title: string, bodyLines: string[], ctx: 
   }
 
   if (kind === 'gallery') {
-    const imgs = lines.map((l) => renderInline(l, ctx)).join('');
-    return `<section style="margin:22px 0;padding:14px;border-radius:12px;background:${surface};border:1px solid ${border};">${title ? `<section style="font-size:13px;font-weight:600;color:${accent};margin-bottom:10px;">🖼️ ${escapeHtml(title)}</section>` : ''}${imgs}</section>`;
+    const imgs = lines
+      .map(
+        (l) =>
+          `<section style="flex:0 0 82%;min-width:220px;scroll-snap-align:start;">${renderInline(l, ctx)}</section>`,
+      )
+      .join('');
+    return `<section style="margin:22px 0;padding:14px;border-radius:12px;background:${surface};border:1px solid ${border};">${title ? `<section style="font-size:13px;font-weight:600;color:${accent};margin-bottom:10px;">🖼️ ${escapeHtml(title)}（左右滑动浏览）</section>` : ''}<section style="display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;">${imgs}</section></section>`;
   }
 
-  // byline / intro / 默认卡片容器
-  const label = title || (kind === 'byline' ? '写在最后' : kind === 'intro' ? '导读' : '要点卡片');
+  if (kind === 'longimage') {
+    const imgs = lines.map((l) => renderInline(l, ctx)).join('');
+    return `<section style="margin:22px 0;padding:12px;border-radius:12px;background:${surface};border:1px solid ${border};">${title ? `<section style="font-size:13px;font-weight:600;color:${accent};margin-bottom:8px;">↕️ ${escapeHtml(title)}（上下滑动查看全图）</section>` : ''}<section style="max-height:420px;overflow-y:auto;border-radius:8px;">${imgs}</section></section>`;
+  }
+
+  if (kind === 'intro') {
+    const label = title || '引言';
+    const gradBg = ctx.darkPreview
+      ? `linear-gradient(135deg, ${hexToRgba(accent, 0.22)} 0%, rgba(255,255,255,0.03) 100%)`
+      : `linear-gradient(135deg, ${hexToRgba(accent, 0.11)} 0%, ${hexToRgba(accent, 0.03)} 55%, #ffffff 100%)`;
+    const content = lines
+      .map(
+        (l) =>
+          `<p style="margin:0 0 8px 0;font-size:${ctx.fontSize - 1}px;line-height:1.82;color:${textColor};">${renderInline(l, ctx)}</p>`,
+      )
+      .join('');
+    return `<section style="margin:20px 0 26px;padding:14px 18px;border-radius:10px;background:${gradBg};border-left:4px solid ${accent};border-bottom:1.5px dashed ${hexToRgba(accent, 0.45)};box-shadow:0 4px 14px ${hexToRgba(accent, 0.08)};"><section style="font-size:16px;font-weight:700;color:${ctx.darkPreview ? '#f4f4f5' : '#1f2937'};letter-spacing:0.5px;${content ? 'margin-bottom:10px;' : ''}">${escapeHtml(label)}</section>${content}</section>`;
+  }
+
+  if (kind === 'end') {
+    const cta = title || lines.join(' ');
+    const lineBg = ctx.darkPreview ? 'rgba(255,255,255,0.16)' : hexToRgba(accent, 0.28);
+    return `<section style="margin:34px 0 18px;text-align:center;"><section style="display:flex;align-items:center;justify-content:center;gap:12px;"><section style="flex:1;max-width:72px;height:1px;background:${lineBg};"></section><span style="font-size:12px;font-weight:700;letter-spacing:3px;color:${accent};">END</span><section style="flex:1;max-width:72px;height:1px;background:${lineBg};"></section></section>${cta ? `<p style="margin:12px 0 0 0;font-size:13px;line-height:1.7;color:${mutedColor};">${renderInline(cta, ctx)}</p>` : ''}</section>`;
+  }
+
+  if (kind === 'history') {
+    const label = title || '往期回顾';
+    const items = lines
+      .map((l) => l.replace(/^[-*•·]\s*/, '').trim())
+      .filter(Boolean)
+      .map(
+        (l) =>
+          `<p style="margin:0 0 7px 0;font-size:${ctx.fontSize - 2}px;line-height:1.7;color:${textColor};"><span style="color:${accent};font-weight:700;margin-right:6px;">·</span>${renderInline(l, ctx)}</p>`,
+      )
+      .join('');
+    return `<section style="margin:26px 0;padding:16px 18px;border-radius:10px;background:${ctx.darkPreview ? 'rgba(255,255,255,0.04)' : '#fafafa'};border:1px solid ${ctx.darkPreview ? 'rgba(255,255,255,0.1)' : '#eeeeee'};"><section style="font-size:13px;font-weight:700;color:${accent};margin-bottom:10px;">📚 ${escapeHtml(label)}</section>${items}</section>`;
+  }
+
+  if (kind === 'video') {
+    const url = lines[0] || '';
+    const desc = lines.slice(1).join(' ');
+    const label = title || '推荐观看视频';
+    const linkHtml = url ? renderInline(`[观看视频](${url})`, ctx) : '';
+    return `<section style="display:flex;align-items:center;gap:14px;margin:22px 0;padding:14px 16px;background:#1f2329;border-radius:12px;"><section style="width:40px;height:40px;border-radius:20px;background:${accent};color:#ffffff;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;">▶</section><section style="flex:1;min-width:0;"><p style="margin:0 0 4px 0;font-size:14px;font-weight:700;color:#ffffff;">${escapeHtml(label)}</p>${desc ? `<p style="margin:0 0 4px 0;font-size:12px;color:#9ca3af;line-height:1.5;">${escapeHtml(desc)}</p>` : ''}${linkHtml ? `<p style="margin:0;font-size:12px;color:#93c5fd;">${linkHtml}</p>` : ''}</section></section>`;
+  }
+
+  // byline / 默认卡片容器
+  const label = title || (kind === 'byline' ? '写在最后' : '要点卡片');
   const content = lines
     .map((l) => `<p style="margin:0 0 8px 0;font-size:${ctx.fontSize - 1}px;line-height:1.8;color:${textColor};">${renderInline(l, ctx)}</p>`)
     .join('');
-  return `<section style="margin:22px 0;padding:16px 18px;border-radius:10px;background:${surface};border:1px solid ${border};"><section style="font-size:13px;font-weight:700;color:${accent};margin-bottom:8px;">✦ ${escapeHtml(label)}</section>${content}</section>`;
+  return `<section style="margin:22px 0;padding:16px 18px;border-radius:10px;background:${surface};border-left:3px solid ${accent};border:1px solid ${border};"><section style="font-size:13px;font-weight:700;color:${accent};margin-bottom:8px;">✦ ${escapeHtml(label)}</section>${content}</section>`;
 }
 
 function renderHeading(level: number, rawText: string, ctx: RenderCtx): string {
@@ -544,12 +682,16 @@ function applyLayoutWrapper(blocks: { isH2: boolean; html: string }[], ctx: Rend
 }
 
 export function renderWechatArticle(markdownInput: string, options: FormatRenderOptions): FormatRenderResult {
-  const theme = getWechatTheme(options.themeId);
+  const theme = resolveEffectiveTheme(options.themeId, options.customOverride);
   const darkPreview = Boolean(options.darkPreview);
   const fontSize: FontSizePreset = options.fontSize || 16;
   const fontFamily = FONT_STACKS[options.fontFamily || 'default'];
 
-  let md = (markdownInput || '').replace(/\r\n/g, '\n').trim();
+  let md = (markdownInput || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*<!--\s*THEME:[\s\S]*?-->\s*/i, '')
+    .trim();
+  md = fixZhHalfWidthPunctuation(md);
   if (options.autoCjkSpacing !== false) {
     md = fixCjkSpacing(md);
   }
@@ -656,17 +798,48 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
       continue;
     }
 
-    // 5. 引用块 & Callout (> [!tip] ...)
+    // 5. 快捷金句卡 (>> 白底阴影金句卡 / >>> 居中顶线金句卡) & Callout & 引用块（输出为微信兼容 <section>）
+    if (trimmed.startsWith('>>>') || trimmed.startsWith('>>')) {
+      const triple = trimmed.startsWith('>>>');
+      const prefix = triple ? /^>>>\s?/ : /^>>\s?/;
+      const qLines: string[] = [];
+      while (i < lines.length && prefix.test(lines[i].trim())) {
+        qLines.push(lines[i].trim().replace(prefix, ''));
+        i += 1;
+      }
+      const accent = theme.colors.accent || '#2563eb';
+      const cardBg = darkPreview ? '#232329' : '#ffffff';
+      const textColor = darkPreview ? '#f4f4f5' : theme.colors.primary || '#1f2937';
+      const cardStyle = triple
+        ? `margin:26px 0;padding:22px 24px;border-radius:12px;background:${cardBg};border-top:3px solid ${accent};box-shadow:0 6px 20px rgba(15,23,42,0.06);text-align:center;`
+        : `margin:24px 0;padding:18px 22px;border-radius:12px;background:${cardBg};border:1px solid ${darkPreview ? 'rgba(255,255,255,0.1)' : '#eef0f3'};box-shadow:0 6px 18px rgba(15,23,42,0.05);`;
+      blocks.push({
+        isH2: false,
+        html: `<section style="${cardStyle}">${qLines
+          .filter(Boolean)
+          .map(
+            (q) =>
+              `<p style="margin:0 0 6px 0;font-size:${fontSize}px;font-weight:600;line-height:1.8;color:${textColor};">${renderInline(q, ctx)}</p>`,
+          )
+          .join('')}</section>`,
+      });
+      continue;
+    }
+
     if (trimmed.startsWith('>')) {
       const qLines: string[] = [];
       while (i < lines.length && lines[i].trim().startsWith('>')) {
         qLines.push(lines[i].trim().replace(/^>\s?/, ''));
         i += 1;
       }
-      const calloutMatch = qLines[0]?.match(/^\[!(tip|note|important|warning|caution)\]\s*(.*)$/i);
+      const calloutMatch = qLines[0]?.match(/^\[!(tip|note|important|warning|caution|callout)\]\s*(.*)$/i);
       if (calloutMatch) {
         const typeKey = calloutMatch[1].toLowerCase();
-        const meta = CALLOUT_META[typeKey] || CALLOUT_META.note;
+        const accent = theme.colors.accent || '#2563eb';
+        const meta =
+          typeKey === 'callout'
+            ? { border: accent, bg: hexToRgba(accent, 0.07), icon: '✦', defaultTitle: '重点提示' }
+            : CALLOUT_META[typeKey] || CALLOUT_META.note;
         const cTitle = calloutMatch[2].trim() || meta.defaultTitle;
         const body = qLines.slice(1).filter(Boolean);
         const bg = darkPreview ? 'rgba(255,255,255,0.06)' : meta.bg;
@@ -676,15 +849,18 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
           html: `<section style="margin:20px 0;padding:14px 16px;border-left:4px solid ${meta.border};background:${bg};border-radius:8px;"><section style="font-size:14px;font-weight:700;color:${meta.border};margin-bottom:6px;">${meta.icon} ${escapeHtml(cTitle)}</section>${body.map((b) => `<p style="margin:0 0 6px 0;font-size:${fontSize - 1}px;line-height:1.75;color:${textColor};">${renderInline(b, ctx)}</p>`).join('')}</section>`,
         });
       } else {
-        const bqStyle = buildStyle(getEffectiveStyle(theme, 'blockquote', darkPreview));
+        const bqStyle = buildStyle(getEffectiveStyle(theme, 'blockquote', darkPreview), {
+          margin: '18px 0',
+        });
         const bqpStyle = buildStyle(getEffectiveStyle(theme, 'blockquote_p', darkPreview), {
           font_size: `${fontSize - 1}px`,
           margin_top: '0',
           margin_bottom: '6px',
         });
+        // 微信新版编辑器会重写 blockquote 剥掉样式，统一输出为 <section>
         blocks.push({
           isH2: false,
-          html: `<blockquote style="${bqStyle}">${qLines.filter(Boolean).map((q) => `<p style="${bqpStyle}">${renderInline(q, ctx)}</p>`).join('')}</blockquote>`,
+          html: `<section style="${bqStyle}">${qLines.filter(Boolean).map((q) => `<p style="${bqpStyle}">${renderInline(q, ctx)}</p>`).join('')}</section>`,
         });
       }
       continue;

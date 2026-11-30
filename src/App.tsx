@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useApp, setView, toggleTheme, loadHotRanks, setLib, setSettings } from './store/appStore';
+import { useApp, setView, toggleTheme, toggleSidebar, loadHotRanks, setLib, setSettings } from './store/appStore';
 import { Icon } from './icons';
 import { api } from './api/client';
 import { ActivePill, PageTransition } from './motion';
@@ -74,6 +74,7 @@ function View({ view }: { view: string }) {
 export default function App() {
   const view = useApp((s) => s.view);
   const theme = useApp((s) => s.theme);
+  const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const toast = useToastMsg();
   const [connection, setConnection] = useState<{ system: 'checking' | 'online' | 'offline'; douyin: boolean | null; xhs: boolean | null }>({
     system: 'checking',
@@ -174,21 +175,36 @@ export default function App() {
     );
 
   return (
-    <div className="app">
-      <aside className="sidebar" id="sidebar">
+    <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+      <aside className={`sidebar ${sidebarCollapsed ? 'is-collapsed' : ''}`} id="sidebar">
         <div className="brand">
           <img className="logo brand-app-icon" src={appIcon} alt="AI新媒体工作台" />
-          <div>
-            <div className="name">AI新媒体工作台</div>
-            <div className="sub">本地 · 跨场改写</div>
-          </div>
+          {!sidebarCollapsed && (
+            <div className="brand-text">
+              <div className="name">AI新媒体工作台</div>
+              <div className="sub">本地 · 跨场改写</div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            onClick={toggleSidebar}
+            title={sidebarCollapsed ? '展开左侧菜单栏' : '收起左侧菜单栏'}
+            aria-label={sidebarCollapsed ? '展开左侧菜单栏' : '收起左侧菜单栏'}
+          >
+            <Icon name={sidebarCollapsed ? 'panelOpen' : 'panelClose'} className="ic" size={16} />
+          </button>
         </div>
 
         <nav className="nav-group" aria-label="主导航">
           {NAV.map((n) =>
             n.group ? (
-              <div key={n.id}>
-                <div className="nav-label">{n.label}</div>
+              <div key={n.id} className="nav-section">
+                {sidebarCollapsed ? (
+                  <div className="nav-divider" aria-hidden="true" />
+                ) : (
+                  <div className="nav-label">{n.label}</div>
+                )}
                 <div className="nav-sub">
                   {n.group.map((s) => {
                     const active = view === s.id;
@@ -197,11 +213,12 @@ export default function App() {
                         key={s.id}
                         type="button"
                         className={`nav-item ${active ? 'active' : ''}`}
+                        title={s.label}
                         onClick={() => setView(s.id)}
                       >
                         {active && <ActivePill layoutId="nav-active-pill" className="nav-active-pill" />}
                         <Icon name={s.icon} className="ic" size={19} />
-                        {s.label}
+                        {!sidebarCollapsed && <span>{s.label}</span>}
                       </button>
                     );
                   })}
@@ -212,23 +229,32 @@ export default function App() {
                 key={n.id}
                 type="button"
                 className={`nav-item ${view === n.id ? 'active' : ''}`}
+                title={n.label}
                 onClick={() => setView(n.id)}
               >
                 {view === n.id && <ActivePill layoutId="nav-active-pill" className="nav-active-pill" />}
                 <Icon name={n.icon} className="ic" size={19} />
-                {n.label}
+                {!sidebarCollapsed && <span>{n.label}</span>}
               </button>
             ),
           )}
         </nav>
 
         <div className="sidebar-foot">
-          <button type="button" className="theme-toggle" onClick={toggleTheme}>
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+          >
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} className="ic" size={16} />
-            {theme === 'dark' ? '浅色模式' : '深色模式'}
+            {!sidebarCollapsed && <span>{theme === 'dark' ? '浅色模式' : '深色模式'}</span>}
           </button>
           <div className="connection-status" aria-label="本地内核与平台 Cookie 状态">
-            <div className="local-badge">
+            <div
+              className="local-badge"
+              title={`Rust 内核 · ${connection.system === 'online' ? '已连接' : connection.system === 'offline' ? '未连接' : '检测中'}`}
+            >
               <span
                 className={`dot ${
                   connection.system === 'online'
@@ -238,18 +264,38 @@ export default function App() {
                       : 'warning'
                 }`}
               />
-              Rust 内核 · {connection.system === 'online' ? '已连接' : connection.system === 'offline' ? '未连接' : '检测中'}
+              <span>
+                {sidebarCollapsed
+                  ? '内核'
+                  : `Rust 内核 · ${connection.system === 'online' ? '已连接' : connection.system === 'offline' ? '未连接' : '检测中'}`}
+              </span>
             </div>
-            <div className="local-badge">
+            <div
+              className="local-badge"
+              title={`抖音 Cookie · ${connection.douyin ? '已获取' : connection.douyin === null ? '检测中' : '未获取'}`}
+            >
               <span className={`dot ${connection.douyin ? 'success' : connection.douyin === null ? 'warning' : 'muted'}`} />
-              抖音 Cookie · {connection.douyin ? '已获取' : connection.douyin === null ? '检测中' : '未获取'}
+              <span>
+                {sidebarCollapsed
+                  ? '抖音'
+                  : `抖音 Cookie · ${connection.douyin ? '已获取' : connection.douyin === null ? '检测中' : '未获取'}`}
+              </span>
             </div>
-            <div className="local-badge">
+            <div
+              className="local-badge"
+              title={`小红书 Cookie · ${connection.xhs ? '已获取' : connection.xhs === null ? '检测中' : '未获取'}`}
+            >
               <span className={`dot ${connection.xhs ? 'success' : connection.xhs === null ? 'warning' : 'muted'}`} />
-              小红书 Cookie · {connection.xhs ? '已获取' : connection.xhs === null ? '检测中' : '未获取'}
+              <span>
+                {sidebarCollapsed
+                  ? '小红书'
+                  : `小红书 Cookie · ${connection.xhs ? '已获取' : connection.xhs === null ? '检测中' : '未获取'}`}
+              </span>
             </div>
           </div>
-          <div className="sidebar-copyright">Copyright © 2026 jiangjiawei. 保留所有权利。</div>
+          {!sidebarCollapsed && (
+            <div className="sidebar-copyright">Copyright © 2026 jiangjiawei. 保留所有权利。</div>
+          )}
         </div>
       </aside>
 
