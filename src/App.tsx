@@ -5,6 +5,7 @@ import { api } from './api/client';
 import { ActivePill, PageTransition, TechSplash, shouldShowDailySplash } from './motion';
 import { FirstRunWizard, hasCompletedOnboarding } from './components/FirstRunWizard';
 import Home from './views/Home';
+import Rili from './views/Rili';
 import Xuanti from './views/Xuanti';
 import Chuangyi from './views/Chuangyi';
 import Xigao from './views/Xigao';
@@ -18,6 +19,7 @@ import appIcon from './assets/app-icon.png';
 
 const NAV = [
   { id: 'home', label: '首页', icon: 'home' },
+  { id: 'rili', label: '营销日历', icon: 'calendar' },
   {
     id: 'content',
     label: '内容',
@@ -37,6 +39,7 @@ const NAV = [
 
 const TITLES: Record<string, string> = {
   home: '首页',
+  rili: '营销日历',
   xuanti: '选题',
   chuangyi: '创意',
   xigao: '洗稿',
@@ -51,6 +54,8 @@ function View({ view }: { view: string }) {
   switch (view) {
     case 'home':
       return <Home />;
+    case 'rili':
+      return <Rili />;
     case 'xuanti':
       return <Xuanti />;
     case 'chuangyi':
