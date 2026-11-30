@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApp, setView, toggleTheme, toggleSidebar, loadHotRanks, setLib, setSettings } from './store/appStore';
 import { Icon } from './icons';
 import { api } from './api/client';
@@ -76,62 +76,11 @@ export default function App() {
   const theme = useApp((s) => s.theme);
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const toast = useToastMsg();
-  const viewHistoryRef = useRef<{ stack: string[]; idx: number }>({ stack: ['home'], idx: 0 });
-  const navByShortcutRef = useRef(false);
   const [connection, setConnection] = useState<{ system: 'checking' | 'online' | 'offline'; douyin: boolean | null; xhs: boolean | null }>({
     system: 'checking',
     douyin: null,
     xhs: null,
   });
-
-  // 记录页面浏览栈，支持软件内快捷键后退/前进（Cmd+[ / Alt+← 与 Cmd+] / Alt+→，界面不加后退按钮）
-  useEffect(() => {
-    if (navByShortcutRef.current) {
-      navByShortcutRef.current = false;
-      return;
-    }
-    const h = viewHistoryRef.current;
-    if (h.stack[h.idx] === view) return;
-    h.stack = h.stack.slice(0, h.idx + 1);
-    h.stack.push(view);
-    if (h.stack.length > 40) h.stack.shift();
-    h.idx = h.stack.length - 1;
-  }, [view]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inEditable =
-        Boolean(target) &&
-        (target!.tagName === 'INPUT' || target!.tagName === 'TEXTAREA' || target!.isContentEditable);
-      const isBack =
-        ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === '[') ||
-        (e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowLeft' && !inEditable);
-      const isForward =
-        ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ']') ||
-        (e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowRight' && !inEditable);
-
-      if (isBack) {
-        const h = viewHistoryRef.current;
-        if (h.idx > 0) {
-          e.preventDefault();
-          h.idx -= 1;
-          navByShortcutRef.current = true;
-          setView(h.stack[h.idx]);
-        }
-      } else if (isForward) {
-        const h = viewHistoryRef.current;
-        if (h.idx < h.stack.length - 1) {
-          e.preventDefault();
-          h.idx += 1;
-          navByShortcutRef.current = true;
-          setView(h.stack[h.idx]);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   useEffect(() => {
     const el = document.documentElement;

@@ -262,6 +262,9 @@ export default function Paiban() {
   const [insertAsGallery, setInsertAsGallery] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<ToolbarMenu>(null);
+  const [popoverLeft, setPopoverLeft] = useState(0);
+  const [undoCount, setUndoCount] = useState(0);
+  const [redoCount, setRedoCount] = useState(0);
   const [optimizeHint, setOptimizeHint] = useState('');
   const [generatingKind, setGeneratingKind] = useState<'format' | 'free' | 'optimize'>('format');
   const [streamDraft, setStreamDraft] = useState('');
@@ -316,6 +319,26 @@ export default function Paiban() {
     undoStackRef.current.push(snap);
     if (undoStackRef.current.length > 80) undoStackRef.current.shift();
     redoStackRef.current = [];
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(0);
+  }
+
+  function performUndo() {
+    if (undoStackRef.current.length === 0) return;
+    redoStackRef.current.push(makeSnapshot());
+    const prev = undoStackRef.current.pop()!;
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(redoStackRef.current.length);
+    setPaiban(prev);
+  }
+
+  function performRedo() {
+    if (redoStackRef.current.length === 0) return;
+    undoStackRef.current.push(makeSnapshot());
+    const next = redoStackRef.current.pop()!;
+    setUndoCount(undoStackRef.current.length);
+    setRedoCount(redoStackRef.current.length);
+    setPaiban(next);
   }
 
   // 全局监听 Cmd+Z / Ctrl+Z 撤销 与 Cmd+Shift+Z / Ctrl+Y 重做
@@ -324,28 +347,21 @@ export default function Paiban() {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       const target = e.target as HTMLElement | null;
-      // 如果光标在普通小型单行 Input（如优化意见框、搜索框、标题框）内，保留原生输入框撤销
       if (target && target.tagName === 'INPUT') return;
 
       if (key === 'z' && !e.shiftKey) {
         if (undoStackRef.current.length === 0) return;
         e.preventDefault();
-        redoStackRef.current.push(makeSnapshot());
-        const prev = undoStackRef.current.pop()!;
-        setPaiban(prev);
-        toast('已撤销上一步', 'default');
+        performUndo();
       } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
         if (redoStackRef.current.length === 0) return;
         e.preventDefault();
-        undoStackRef.current.push(makeSnapshot());
-        const next = redoStackRef.current.pop()!;
-        setPaiban(next);
-        toast('已重做', 'default');
+        performRedo();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toast]);
+  }, []);
 
   // 点击工具栏外部自动收起下拉弹层
   useEffect(() => {
@@ -582,41 +598,169 @@ export default function Paiban() {
     });
   }
 
-  /** 行内定向格式包裹（B / I / U / S / 字号 / 字体 / 颜色 / 高亮） */
-  function applyInlineFormat(prefix: string, suffix: string, placeholder: string) {
+  /**
+   * 开关式行内格式切换（B / I / U / S）：
+   * - 按一次包裹格式，并保持内部文字选中；
+   * - 再按一次（无论选区在标记内还是包含了外层标记）自动取消该格式，绝不重复叠加！
+   */
+  function toggleInlineFormat(prefix: string, suffix: string, placeholder: string) {
     const { text, start, end } = getActiveEditorContext(editorTab);
     const selected = text.slice(start, end);
+    const isSingleStar = prefix === '*' && suffix === '*';
+
+    // 情况 1：选区紧贴外层已经被 prefix / suffix 包裹
+    const hasOuter =
+      start >= prefix.length &&
+      end + suffix.length <= text.length &&
+      text.slice(start - prefix.length, start) === prefix &&
+      text.slice(end, end + suffix.length) === suffix &&
+      (!isSingleStar ||
+        !(
+          start >= 2 &&
+          text.slice(start - 2, start) === '**' &&
+          text.slice(end, end + 2) === '**' &&
+          !(start >= 3 && text.slice(start - 3, start) === '***' && text.slice(end, end + 3) === '***')
+        ));
+
+    if (hasOuter) {
+      const next = `${text.slice(0, start - prefix.length)}${selected}${text.slice(end + suffix.length)}`;
+      const nextStart = start - prefix.length;
+      commitEditorText(editorTab, next, nextStart, nextStart + selected.length);
+      return;
+    }
+
+    // 情况 2：用户把 prefix + 文字 + suffix 整个选中
+    const hasInner =
+      selected.length >= prefix.length + suffix.length &&
+      selected.startsWith(prefix) &&
+      selected.endsWith(suffix) &&
+      (!isSingleStar || !(selected.startsWith('**') && selected.endsWith('**') && !selected.startsWith('***')));
+
+    if (hasInner) {
+      const unwrapped = selected.slice(prefix.length, selected.length - suffix.length);
+      const next = `${text.slice(0, start)}${unwrapped}${text.slice(end)}`;
+      commitEditorText(editorTab, next, start, start + unwrapped.length);
+      return;
+    }
+
+    // 情况 3：尚未应用该格式 -> 包裹，并选中内部文字方便再次点击取消或叠加其它样式
     const inner = selected || placeholder;
     const replacement = `${prefix}${inner}${suffix}`;
     const next = `${text.slice(0, start)}${replacement}${text.slice(end)}`;
-    // 选中刚修改的内部文本，方便用户连续叠加多个格式（如先改红色再加粗再调字号）
     const nextStart = start + prefix.length;
-    const nextEnd = nextStart + inner.length;
-    commitEditorText(editorTab, next, nextStart, nextEnd);
+    commitEditorText(editorTab, next, nextStart, nextStart + inner.length);
   }
 
-  /** 段落级微信样式应用（对齐 / 首行缩进 / 段前段后距 / 行间距 / 字间距） */
-  function applyParagraphStyle(prop: string, value: string) {
+  /**
+   * 合并/替换/清除行内 <span style="..."> 样式（用于字号 / 字体 / 文字颜色 / 文字背景高亮）：
+   * - value 为空字符串时表示清除该属性（若 <span> 样式清空则彻底解包还原纯文本）；
+   * - 避免无限套娃 <span style="..."><span style="...">。
+   */
+  function applyInlineSpanStyle(
+    prop: string,
+    value: string,
+    extraProps?: Record<string, string>,
+    placeholder = '样式文字',
+  ) {
     const { text, start, end } = getActiveEditorContext(editorTab);
-    // 扩展到覆盖当前光标或选区所在的完整行
+    const selected = text.slice(start, end);
+    const propLower = prop.toLowerCase();
+    const removeKeys = new Set([propLower, ...Object.keys(extraProps || {}).map((k) => k.toLowerCase())]);
+
+    const rebuildSpan = (existingStyle: string, innerText: string): { out: string; innerOffset: number } => {
+      const pairs = existingStyle
+        .split(';')
+        .map((p) => p.trim())
+        .filter(Boolean)
+        .filter((p) => {
+          const idx = p.indexOf(':');
+          if (idx <= 0) return false;
+          return !removeKeys.has(p.slice(0, idx).trim().toLowerCase());
+        });
+      if (value) {
+        pairs.push(`${prop}:${value}`);
+        if (extraProps) {
+          for (const [k, v] of Object.entries(extraProps)) {
+            if (v) pairs.push(`${k}:${v}`);
+          }
+        }
+      }
+      if (pairs.length === 0) {
+        return { out: innerText, innerOffset: 0 };
+      }
+      const openTag = `<span style="${pairs.join(';')};">`;
+      return { out: `${openTag}${innerText}</span>`, innerOffset: openTag.length };
+    };
+
+    // 情况 1：选区紧贴外层正好是一个 <span style="...">...</span>
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    const outerOpenMatch = before.match(/<span\s+style="([^"]+)"\s*>$/i);
+    if (outerOpenMatch && /^<\/span>/i.test(after)) {
+      const spanStart = start - outerOpenMatch[0].length;
+      const spanEnd = end + '</span>'.length;
+      const { out, innerOffset } = rebuildSpan(outerOpenMatch[1], selected);
+      const next = `${text.slice(0, spanStart)}${out}${text.slice(spanEnd)}`;
+      commitEditorText(editorTab, next, spanStart + innerOffset, spanStart + innerOffset + selected.length);
+      return;
+    }
+
+    // 情况 2：用户把整个 <span style="...">...</span> 框选了
+    const innerSpanMatch = selected.match(/^<span\s+style="([^"]+)"\s*>([\s\S]*)<\/span>$/i);
+    if (innerSpanMatch) {
+      const innerText = innerSpanMatch[2];
+      const { out, innerOffset } = rebuildSpan(innerSpanMatch[1], innerText);
+      const next = `${before}${out}${after}`;
+      commitEditorText(editorTab, next, start + innerOffset, start + innerOffset + innerText.length);
+      return;
+    }
+
+    // 情况 3：清除高亮时，若选中段内部嵌有背景高亮 <span>，也一并清理掉
+    if (!value) {
+      if (!selected) return;
+      const cleaned = selected.replace(
+        /<span\s+style="([^"]+)"\s*>([\s\S]*?)<\/span>/gi,
+        (_, st: string, inner: string) => rebuildSpan(st, inner).out,
+      );
+      if (cleaned !== selected) {
+        const next = `${before}${cleaned}${after}`;
+        commitEditorText(editorTab, next, start, start + cleaned.length);
+      }
+      return;
+    }
+
+    // 情况 4：新建 <span>
+    const inner = selected || placeholder;
+    const { out, innerOffset } = rebuildSpan('', inner);
+    const next = `${before}${out}${after}`;
+    commitEditorText(editorTab, next, start + innerOffset, start + innerOffset + inner.length);
+  }
+
+  /** 段落级微信样式应用（对齐 / 首行缩进开关 / 段前段后距 / 行间距 / 字间距） */
+  function applyParagraphStyle(prop: string, value: string, toggle = false) {
+    const { text, start, end } = getActiveEditorContext(editorTab);
     let lineStart = text.lastIndexOf('\n', Math.max(0, start - 1));
     lineStart = lineStart === -1 ? 0 : lineStart + 1;
     let lineEnd = text.indexOf('\n', end);
     if (lineEnd === -1) lineEnd = text.length;
 
     const block = text.slice(lineStart, lineEnd);
+    const propPrefix = `${prop.toLowerCase()}:`;
     const transformed = block
       .split('\n')
       .map((rawLine) => {
         if (!rawLine.trim()) return rawLine;
         const m = rawLine.trim().match(/^<p\s+style="([^"]+)"\s*>([\s\S]*)<\/p>$/i);
         if (m) {
-          const pairs = m[1]
+          const allPairs = m[1]
             .split(';')
             .map((p) => p.trim())
-            .filter(Boolean)
-            .filter((p) => !p.toLowerCase().startsWith(`${prop.toLowerCase()}:`));
-          if (value) pairs.push(`${prop}:${value}`);
+            .filter(Boolean);
+          const alreadyHas = allPairs.some((p) => p.toLowerCase().startsWith(propPrefix));
+          const pairs = allPairs.filter((p) => !p.toLowerCase().startsWith(propPrefix));
+          if (value && !(toggle && alreadyHas)) {
+            pairs.push(`${prop}:${value}`);
+          }
           return pairs.length > 0 ? `<p style="${pairs.join(';')}">${m[2]}</p>` : m[2];
         }
         return value ? `<p style="${prop}:${value}">${rawLine.trim()}</p>` : rawLine;
@@ -979,9 +1123,31 @@ export default function Paiban() {
     toast('已载入排版示例', 'success');
   }
 
-  /** 微信公众号官方风格富文本编辑工具栏（选中文字可定向改字号/字体/样式/颜色/高亮/对齐/缩进/间距/列表 + 容器弹层） */
+  /** 微信公众号官方风格富文本编辑工具栏（带撤销/重做图标、B/I/U/S 开关切换、无色填充高亮、容器弹层智能防遮挡） */
   function renderWechatRichToolbar() {
-    const toggleMenu = (m: ToolbarMenu) => setOpenMenu((cur) => (cur === m ? null : m));
+    const toggleMenu = (
+      m: Exclude<ToolbarMenu, null>,
+      e: React.MouseEvent<HTMLButtonElement>,
+      popWidth: number,
+    ) => {
+      if (openMenu === m) {
+        setOpenMenu(null);
+        return;
+      }
+      const tb = toolbarRef.current;
+      if (tb) {
+        const tbRect = tb.getBoundingClientRect();
+        const btnRect = e.currentTarget.getBoundingClientRect();
+        const actualPopW = Math.min(popWidth, tbRect.width);
+        const rawLeft = btnRect.left - tbRect.left;
+        const clamped = Math.max(0, Math.min(rawLeft, tbRect.width - actualPopW));
+        setPopoverLeft(clamped);
+      } else {
+        setPopoverLeft(0);
+      }
+      setOpenMenu(m);
+    };
+
     return (
       <div
         ref={toolbarRef}
@@ -989,85 +1155,80 @@ export default function Paiban() {
         role="toolbar"
         aria-label="公众号富文本编辑工具栏"
       >
-        {/* 字号 */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn text-btn ${openMenu === 'fontSize' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="选中文字定向调整字号"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('fontSize')}
-          >
-            <span>字号</span>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'fontSize' && (
-            <div className="wx-popover wx-list-pop" onMouseDown={(e) => e.preventDefault()}>
-              {INLINE_FONT_SIZES.map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  className="wx-pop-row"
-                  onClick={() => {
-                    applyInlineFormat(`<span style="font-size:${sz};">`, '</span>', '字号文字');
-                    setOpenMenu(null);
-                  }}
-                >
-                  <span style={{ fontSize: sz }}>{sz}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* 字体 */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn text-btn ${openMenu === 'fontFamily' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="选中文字定向调整字体"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('fontFamily')}
-          >
-            <span>字体</span>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'fontFamily' && (
-            <div className="wx-popover wx-list-pop" onMouseDown={(e) => e.preventDefault()}>
-              {INLINE_FONT_FAMILIES.map((ff) => (
-                <button
-                  key={ff.id}
-                  type="button"
-                  className="wx-pop-row"
-                  style={{ fontFamily: FONT_STACKS[ff.id] }}
-                  onClick={() => {
-                    applyInlineFormat(
-                      `<span style="font-family:${FONT_STACKS[ff.id].replace(/"/g, "'")};">`,
-                      '</span>',
-                      ff.label,
-                    );
-                    setOpenMenu(null);
-                  }}
-                >
-                  {ff.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        {/* 撤销（后退） & 重做（前进） */}
+        <button
+          type="button"
+          className="wx-tb-btn"
+          disabled={paiban.generating || undoCount === 0}
+          title="撤销上一步 (Cmd+Z)"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={performUndo}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.65">
+            <path d="M5.5 4.5 2.5 7.2 5.5 9.9" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M3 7.2h6.2a3.3 3.3 0 1 1 0 6.6H7.2" strokeLinecap="round" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="wx-tb-btn"
+          disabled={paiban.generating || redoCount === 0}
+          title="重做下一步 (Cmd+Shift+Z)"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={performRedo}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.65">
+            <path d="M10.5 4.5 13.5 7.2 10.5 9.9" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M13 7.2H6.8a3.3 3.3 0 1 0 0 6.6h2" strokeLinecap="round" />
+          </svg>
+        </button>
 
         <span className="wx-tb-sep" />
 
-        {/* B / I / U / S */}
+        {/* 字号（有选区时定向调整选中文字；无选区时切换全文默认字号） */}
+        <button
+          type="button"
+          className={`wx-tb-btn text-btn ${openMenu === 'fontSize' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="调整选中文字字号（未选中时调整全文字号）"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('fontSize', e, 112)}
+        >
+          <span>{paiban.fontSize}px</span>
+          <i className="wx-caret">▾</i>
+        </button>
+
+        {/* 字体（有选区时定向调整选中文字；无选区时切换全文默认字体） */}
+        <button
+          type="button"
+          className={`wx-tb-btn text-btn ${openMenu === 'fontFamily' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="调整选中文字字体（未选中时调整全文默认字体）"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('fontFamily', e, 118)}
+        >
+          <span>
+            {paiban.fontFamily === 'serif'
+              ? '宋体'
+              : paiban.fontFamily === 'kaiti'
+                ? '楷体'
+                : paiban.fontFamily === 'rounded'
+                  ? '圆体'
+                  : '字体'}
+          </span>
+          <i className="wx-caret">▾</i>
+        </button>
+
+        <span className="wx-tb-sep" />
+
+        {/* B / I / U / S（点击一次应用，再点一次取消） */}
         <button
           type="button"
           className="wx-tb-btn"
           disabled={paiban.generating}
-          title="加粗"
+          title="加粗 / 取消加粗"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => applyInlineFormat('**', '**', '加粗文字')}
+          onClick={() => toggleInlineFormat('**', '**', '加粗文字')}
         >
           <strong style={{ fontWeight: 800 }}>B</strong>
         </button>
@@ -1075,9 +1236,9 @@ export default function Paiban() {
           type="button"
           className="wx-tb-btn"
           disabled={paiban.generating}
-          title="斜体"
+          title="斜体 / 取消斜体"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => applyInlineFormat('*', '*', '斜体文字')}
+          onClick={() => toggleInlineFormat('*', '*', '斜体文字')}
         >
           <em style={{ fontFamily: 'Georgia, serif', fontStyle: 'italic' }}>I</em>
         </button>
@@ -1085,9 +1246,9 @@ export default function Paiban() {
           type="button"
           className="wx-tb-btn"
           disabled={paiban.generating}
-          title="下划线"
+          title="下划线 / 取消下划线"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => applyInlineFormat('<u>', '</u>', '下划线文字')}
+          onClick={() => toggleInlineFormat('<u>', '</u>', '下划线文字')}
         >
           <span style={{ textDecoration: 'underline', textUnderlineOffset: 2 }}>U</span>
         </button>
@@ -1095,136 +1256,64 @@ export default function Paiban() {
           type="button"
           className="wx-tb-btn"
           disabled={paiban.generating}
-          title="删除线"
+          title="删除线 / 取消删除线"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => applyInlineFormat('~~', '~~', '删除文字')}
+          onClick={() => toggleInlineFormat('~~', '~~', '删除文字')}
         >
           <span style={{ textDecoration: 'line-through' }}>S</span>
         </button>
 
         {/* 文字颜色 A */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn ${openMenu === 'textColor' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="选中文字改颜色"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('textColor')}
-          >
-            <span className="wx-color-a">A</span>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'textColor' && (
-            <div className="wx-popover wx-color-pop" onMouseDown={(e) => e.preventDefault()}>
-              <div className="wx-pop-title">文字颜色</div>
-              <div className="wx-swatch-grid">
-                {TEXT_COLORS.map((c) => (
-                  <button
-                    key={c.value}
-                    type="button"
-                    className="wx-swatch-btn"
-                    title={c.name}
-                    style={{ background: c.value }}
-                    onClick={() => {
-                      applyInlineFormat(`<span style="color:${c.value};">`, '</span>', '彩色文字');
-                      setOpenMenu(null);
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`wx-tb-btn ${openMenu === 'textColor' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="文字颜色"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('textColor', e, 196)}
+        >
+          <span className="wx-color-a">A</span>
+          <i className="wx-caret">▾</i>
+        </button>
 
         {/* 文字背景高亮 ab */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn ${openMenu === 'bgColor' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="选中文字加背景高亮"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('bgColor')}
-          >
-            <span className="wx-bg-ab">ab</span>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'bgColor' && (
-            <div className="wx-popover wx-color-pop" onMouseDown={(e) => e.preventDefault()}>
-              <div className="wx-pop-title">文字背景高亮</div>
-              <div className="wx-swatch-grid">
-                {BG_HIGHLIGHTS.map((c) => (
-                  <button
-                    key={c.value}
-                    type="button"
-                    className="wx-swatch-btn light-swatch"
-                    title={c.name}
-                    style={{ background: c.value }}
-                    onClick={() => {
-                      applyInlineFormat(
-                        `<span style="background-color:${c.value};padding:1px 4px;border-radius:3px;">`,
-                        '</span>',
-                        '高亮文字',
-                      );
-                      setOpenMenu(null);
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`wx-tb-btn ${openMenu === 'bgColor' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="文字背景高亮 / 清除高亮"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('bgColor', e, 196)}
+        >
+          <span className="wx-bg-ab">ab</span>
+          <i className="wx-caret">▾</i>
+        </button>
 
         <span className="wx-tb-sep" />
 
         {/* 对齐方式 */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn ${openMenu === 'align' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="段落对齐方式"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('align')}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M2 3.5h12M2 7h9M2 10.5h12M2 14h8" strokeLinecap="round" />
-            </svg>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'align' && (
-            <div className="wx-popover wx-list-pop" onMouseDown={(e) => e.preventDefault()}>
-              {[
-                ['left', '左对齐'],
-                ['center', '居中对齐'],
-                ['right', '右对齐'],
-                ['justify', '两端对齐'],
-              ].map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  className="wx-pop-row"
-                  onClick={() => {
-                    applyParagraphStyle('text-align', val);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`wx-tb-btn ${openMenu === 'align' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="段落对齐方式"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('align', e, 114)}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M2 3.5h12M2 7h9M2 10.5h12M2 14h8" strokeLinecap="round" />
+          </svg>
+          <i className="wx-caret">▾</i>
+        </button>
 
-        {/* 首行缩进 */}
+        {/* 首行缩进（开关切换） */}
         <button
           type="button"
           className="wx-tb-btn"
           disabled={paiban.generating}
-          title="段首缩进两字符"
+          title="段首缩进两字符 / 取消缩进"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => applyParagraphStyle('text-indent', '2em')}
+          onClick={() => applyParagraphStyle('text-indent', '2em', true)}
         >
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
             <path d="M2 3.5h12M6 7h8M6 10.5h8M2 14h12M2 7l2.5 1.8L2 10.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -1232,199 +1321,391 @@ export default function Paiban() {
         </button>
 
         {/* 段前/段后距 */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn ${openMenu === 'paraGap' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="段前 / 段后距"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('paraGap')}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M8 2v3M6.5 3.5 8 2l1.5 1.5M2 7.5h12M2 10.5h12M8 14v-2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'paraGap' && (
-            <div className="wx-popover wx-list-pop" onMouseDown={(e) => e.preventDefault()}>
-              {[
-                ['margin-top', '0px', '段前 0px'],
-                ['margin-top', '12px', '段前 12px'],
-                ['margin-top', '24px', '段前 24px'],
-                ['margin-bottom', '8px', '段后 8px'],
-                ['margin-bottom', '18px', '段后 18px'],
-                ['margin-bottom', '28px', '段后 28px'],
-              ].map(([prop, val, label]) => (
-                <button
-                  key={`${prop}-${val}`}
-                  type="button"
-                  className="wx-pop-row"
-                  onClick={() => {
-                    applyParagraphStyle(prop, val);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`wx-tb-btn ${openMenu === 'paraGap' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="段前 / 段后距"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('paraGap', e, 118)}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M8 2v3M6.5 3.5 8 2l1.5 1.5M2 7.5h12M2 10.5h12M8 14v-2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <i className="wx-caret">▾</i>
+        </button>
 
         {/* 行间距 */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn ${openMenu === 'lineHeight' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="行间距"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('lineHeight')}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M6.5 4h7.5M6.5 8h7.5M6.5 12h7.5M3.5 3v10M2 4.5 3.5 3 5 4.5M2 11.5 3.5 13 5 11.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'lineHeight' && (
-            <div className="wx-popover wx-list-pop" onMouseDown={(e) => e.preventDefault()}>
-              {['1.5', '1.75', '2.0', '2.25'].map((lh) => (
-                <button
-                  key={lh}
-                  type="button"
-                  className="wx-pop-row"
-                  onClick={() => {
-                    applyParagraphStyle('line-height', lh);
-                    setOpenMenu(null);
-                  }}
-                >
-                  行距 {lh}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`wx-tb-btn ${openMenu === 'lineHeight' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="行间距"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('lineHeight', e, 114)}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <path d="M6.5 4h7.5M6.5 8h7.5M6.5 12h7.5M3.5 3v10M2 4.5 3.5 3 5 4.5M2 11.5 3.5 13 5 11.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <i className="wx-caret">▾</i>
+        </button>
 
         {/* 字间距 */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn ${openMenu === 'letterSpacing' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="字间距"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('letterSpacing')}
-          >
-            <span style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: 0.5 }}>|A|</span>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'letterSpacing' && (
-            <div className="wx-popover wx-list-pop" onMouseDown={(e) => e.preventDefault()}>
-              {[
-                ['0px', '默认字距'],
-                ['0.5px', '0.5px 微宽'],
-                ['1px', '1px 舒适'],
-                ['2px', '2px 宽松'],
-              ].map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  className="wx-pop-row"
-                  onClick={() => {
-                    applyParagraphStyle('letter-spacing', val);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`wx-tb-btn ${openMenu === 'letterSpacing' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="字间距"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('letterSpacing', e, 118)}
+        >
+          <span style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: 0.5 }}>|A|</span>
+          <i className="wx-caret">▾</i>
+        </button>
 
         {/* 列表 */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn ${openMenu === 'list' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="有序 / 无序列表"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('list')}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <circle cx="2.5" cy="4" r="1" fill="currentColor" stroke="none" />
-              <circle cx="2.5" cy="8" r="1" fill="currentColor" stroke="none" />
-              <circle cx="2.5" cy="12" r="1" fill="currentColor" stroke="none" />
-              <path d="M5.5 4h8.5M5.5 8h8.5M5.5 12h8.5" strokeLinecap="round" />
-            </svg>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'list' && (
-            <div className="wx-popover wx-list-pop" onMouseDown={(e) => e.preventDefault()}>
-              <button
-                type="button"
-                className="wx-pop-row"
-                onClick={() => {
-                  applyListFormat(false);
-                  setOpenMenu(null);
-                }}
-              >
-                • 无序列表
-              </button>
-              <button
-                type="button"
-                className="wx-pop-row"
-                onClick={() => {
-                  applyListFormat(true);
-                  setOpenMenu(null);
-                }}
-              >
-                1. 有序列表
-              </button>
-            </div>
-          )}
-        </div>
+        <button
+          type="button"
+          className={`wx-tb-btn ${openMenu === 'list' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="有序 / 无序列表"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('list', e, 116)}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <circle cx="2.5" cy="4" r="1" fill="currentColor" stroke="none" />
+            <circle cx="2.5" cy="8" r="1" fill="currentColor" stroke="none" />
+            <circle cx="2.5" cy="12" r="1" fill="currentColor" stroke="none" />
+            <path d="M5.5 4h8.5M5.5 8h8.5M5.5 12h8.5" strokeLinecap="round" />
+          </svg>
+          <i className="wx-caret">▾</i>
+        </button>
 
         <span className="wx-tb-sep" />
 
-        {/* 语义容器组件图标按钮：点击弹出对话弹层，选中文本可直接套用容器包裹 */}
-        <div className="wx-tb-wrap">
-          <button
-            type="button"
-            className={`wx-tb-btn container-btn ${openMenu === 'container' ? 'open' : ''}`}
-            disabled={paiban.generating}
-            title="插入或将选中文字套用为微信语义容器"
+        {/* 语义容器组件图标按钮：点击在工具栏正上方安全宽度内弹出，永不被左右遮挡 */}
+        <button
+          type="button"
+          className={`wx-tb-btn container-btn ${openMenu === 'container' ? 'open' : ''}`}
+          disabled={paiban.generating}
+          title="插入或将选中文字套用为微信语义容器"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => toggleMenu('container', e, 360)}
+        >
+          <Icon name="layers" className="ic" size={13} />
+          <span>容器</span>
+          <i className="wx-caret">▾</i>
+        </button>
+
+        {/* ========== 所有下拉弹层统一锚定在工具栏宽度内，动态 clamp left，100% 零遮挡 ========== */}
+        {openMenu === 'fontSize' && (
+          <div
+            className="wx-popover wx-list-pop"
+            style={{ left: popoverLeft }}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggleMenu('container')}
           >
-            <Icon name="layers" className="ic" size={13} />
-            <span>容器</span>
-            <i className="wx-caret">▾</i>
-          </button>
-          {openMenu === 'container' && (
-            <div className="wx-popover wx-container-pop" onMouseDown={(e) => e.preventDefault()}>
-              <div className="wx-pop-title">选择语义容器（选中文字可直接套用）</div>
-              <div className="wx-container-grid">
-                {CONTAINER_SNIPPETS.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className="wx-container-item"
-                    onClick={() => {
-                      insertBlockAtCursor(editorTab, s.build);
-                      setOpenMenu(null);
-                    }}
-                  >
-                    <strong>{s.label}</strong>
-                    <span>{s.desc}</span>
-                  </button>
-                ))}
-              </div>
+            {INLINE_FONT_SIZES.map((sz) => {
+              const num = parseInt(sz, 10);
+              return (
+                <button
+                  key={sz}
+                  type="button"
+                  className="wx-pop-row"
+                  onClick={() => {
+                    const { start, end } = getActiveEditorContext(editorTab);
+                    if (end > start) {
+                      applyInlineSpanStyle('font-size', sz, undefined, '字号文字');
+                    } else if (num === 15 || num === 16 || num === 17) {
+                      setPaiban({ fontSize: num as FontSizePreset });
+                    } else {
+                      applyInlineSpanStyle('font-size', sz, undefined, '字号文字');
+                    }
+                    setOpenMenu(null);
+                  }}
+                >
+                  <span style={{ fontSize: sz }}>{sz}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {openMenu === 'fontFamily' && (
+          <div
+            className="wx-popover wx-list-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {INLINE_FONT_FAMILIES.map((ff) => (
+              <button
+                key={ff.id}
+                type="button"
+                className={`wx-pop-row ${paiban.fontFamily === ff.id ? 'active' : ''}`}
+                style={{ fontFamily: FONT_STACKS[ff.id] }}
+                onClick={() => {
+                  const { start, end } = getActiveEditorContext(editorTab);
+                  if (end > start) {
+                    applyInlineSpanStyle(
+                      'font-family',
+                      ff.id === 'default' ? '' : FONT_STACKS[ff.id].replace(/"/g, "'"),
+                      undefined,
+                      ff.label,
+                    );
+                  } else {
+                    setPaiban({ fontFamily: ff.id });
+                  }
+                  setOpenMenu(null);
+                }}
+              >
+                {ff.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'textColor' && (
+          <div
+            className="wx-popover wx-color-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            <div className="wx-pop-title">文字颜色</div>
+            <div className="wx-swatch-grid">
+              <button
+                type="button"
+                className="wx-swatch-btn none-swatch"
+                title="恢复默认文字颜色"
+                onClick={() => {
+                  applyInlineSpanStyle('color', '');
+                  setOpenMenu(null);
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                  <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M2.5 13.5 13.5 2.5" stroke="#ef4444" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </button>
+              {TEXT_COLORS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  className="wx-swatch-btn"
+                  title={c.name}
+                  style={{ background: c.value }}
+                  onClick={() => {
+                    applyInlineSpanStyle('color', c.value, undefined, '彩色文字');
+                    setOpenMenu(null);
+                  }}
+                />
+              ))}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {openMenu === 'bgColor' && (
+          <div
+            className="wx-popover wx-color-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            <div className="wx-pop-title">文字背景高亮</div>
+            <div className="wx-swatch-grid">
+              {/* 无颜色填充图标（清除背景高亮） */}
+              <button
+                type="button"
+                className="wx-swatch-btn none-swatch"
+                title="无颜色填充（清除背景高亮）"
+                onClick={() => {
+                  applyInlineSpanStyle('background-color', '', { padding: '', 'border-radius': '' });
+                  setOpenMenu(null);
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                  <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" strokeWidth="1.3" />
+                  <path d="M2.5 13.5 13.5 2.5" stroke="#ef4444" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </button>
+              {BG_HIGHLIGHTS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  className="wx-swatch-btn light-swatch"
+                  title={c.name}
+                  style={{ background: c.value }}
+                  onClick={() => {
+                    applyInlineSpanStyle(
+                      'background-color',
+                      c.value,
+                      { padding: '1px 4px', 'border-radius': '3px' },
+                      '高亮文字',
+                    );
+                    setOpenMenu(null);
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {openMenu === 'align' && (
+          <div
+            className="wx-popover wx-list-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {[
+              ['left', '左对齐'],
+              ['center', '居中对齐'],
+              ['right', '右对齐'],
+              ['justify', '两端对齐'],
+            ].map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                className="wx-pop-row"
+                onClick={() => {
+                  applyParagraphStyle('text-align', val);
+                  setOpenMenu(null);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'paraGap' && (
+          <div
+            className="wx-popover wx-list-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {[
+              ['margin-top', '0px', '段前 0px'],
+              ['margin-top', '12px', '段前 12px'],
+              ['margin-top', '24px', '段前 24px'],
+              ['margin-bottom', '8px', '段后 8px'],
+              ['margin-bottom', '18px', '段后 18px'],
+              ['margin-bottom', '28px', '段后 28px'],
+            ].map(([prop, val, label]) => (
+              <button
+                key={`${prop}-${val}`}
+                type="button"
+                className="wx-pop-row"
+                onClick={() => {
+                  applyParagraphStyle(prop, val);
+                  setOpenMenu(null);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'lineHeight' && (
+          <div
+            className="wx-popover wx-list-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {['1.5', '1.75', '2.0', '2.25'].map((lh) => (
+              <button
+                key={lh}
+                type="button"
+                className="wx-pop-row"
+                onClick={() => {
+                  applyParagraphStyle('line-height', lh);
+                  setOpenMenu(null);
+                }}
+              >
+                行距 {lh}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'letterSpacing' && (
+          <div
+            className="wx-popover wx-list-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            {[
+              ['0px', '默认字距'],
+              ['0.5px', '0.5px 微宽'],
+              ['1px', '1px 舒适'],
+              ['2px', '2px 宽松'],
+            ].map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                className="wx-pop-row"
+                onClick={() => {
+                  applyParagraphStyle('letter-spacing', val);
+                  setOpenMenu(null);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {openMenu === 'list' && (
+          <div
+            className="wx-popover wx-list-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            <button
+              type="button"
+              className="wx-pop-row"
+              onClick={() => {
+                applyListFormat(false);
+                setOpenMenu(null);
+              }}
+            >
+              • 无序列表
+            </button>
+            <button
+              type="button"
+              className="wx-pop-row"
+              onClick={() => {
+                applyListFormat(true);
+                setOpenMenu(null);
+              }}
+            >
+              1. 有序列表
+            </button>
+          </div>
+        )}
+
+        {openMenu === 'container' && (
+          <div
+            className="wx-popover wx-container-pop"
+            style={{ left: popoverLeft }}
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            <div className="wx-pop-title">选择语义容器（选中文字可直接套用）</div>
+            <div className="wx-container-grid">
+              {CONTAINER_SNIPPETS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="wx-container-item"
+                  onClick={() => {
+                    insertBlockAtCursor(editorTab, s.build);
+                    setOpenMenu(null);
+                  }}
+                >
+                  <strong>{s.label}</strong>
+                  <span>{s.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1767,6 +2048,29 @@ export default function Paiban() {
               </span>
             </h3>
             <div className="spacer" />
+            <div className="paiban-ctrl-group">
+              <button
+                type="button"
+                className={paiban.previewDevice === 'mobile' ? 'active' : ''}
+                onClick={() => setPaiban({ previewDevice: 'mobile' })}
+              >
+                <Icon name="smartphone" className="ic" size={13} /> 手机
+              </button>
+              <button
+                type="button"
+                className={paiban.previewDevice === 'desktop' ? 'active' : ''}
+                onClick={() => setPaiban({ previewDevice: 'desktop' })}
+              >
+                <Icon name="monitor" className="ic" size={13} /> 宽屏
+              </button>
+              <button
+                type="button"
+                className={paiban.darkPreview ? 'active' : ''}
+                onClick={() => setPaiban({ darkPreview: !paiban.darkPreview })}
+              >
+                <Icon name={paiban.darkPreview ? 'moon' : 'sun'} className="ic" size={13} /> 暗夜
+              </button>
+            </div>
             <Button
               size="sm"
               variant="bordered"
@@ -1775,69 +2079,6 @@ export default function Paiban() {
             >
               <Icon name="layers" className="ic" size={14} /> 切换主题
             </Button>
-          </div>
-
-          <div className="paiban-theme-strip-wrap">
-            {/* 阅读参数微调条：字号 / 字体 / 设备宽度 / 暗夜模拟 */}
-            <div className="paiban-controls-row">
-              <div className="paiban-ctrl-group">
-                <span className="tiny">字号</span>
-                {([15, 16, 17] as FontSizePreset[]).map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    className={paiban.fontSize === sz ? 'active' : ''}
-                    onClick={() => setPaiban({ fontSize: sz })}
-                  >
-                    {sz}
-                  </button>
-                ))}
-              </div>
-              <div className="paiban-ctrl-group">
-                <span className="tiny">字体</span>
-                {(
-                  [
-                    ['default', '默认'],
-                    ['serif', '宋体'],
-                    ['kaiti', '楷体'],
-                    ['rounded', '圆体'],
-                  ] as [FontFamilyPreset, string][]
-                ).map(([ff, label]) => (
-                  <button
-                    key={ff}
-                    type="button"
-                    className={paiban.fontFamily === ff ? 'active' : ''}
-                    onClick={() => setPaiban({ fontFamily: ff })}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="spacer" />
-              <div className="paiban-ctrl-group">
-                <button
-                  type="button"
-                  className={paiban.previewDevice === 'mobile' ? 'active' : ''}
-                  onClick={() => setPaiban({ previewDevice: 'mobile' })}
-                >
-                  <Icon name="smartphone" className="ic" size={13} /> 手机
-                </button>
-                <button
-                  type="button"
-                  className={paiban.previewDevice === 'desktop' ? 'active' : ''}
-                  onClick={() => setPaiban({ previewDevice: 'desktop' })}
-                >
-                  <Icon name="monitor" className="ic" size={13} /> 宽屏
-                </button>
-                <button
-                  type="button"
-                  className={paiban.darkPreview ? 'active' : ''}
-                  onClick={() => setPaiban({ darkPreview: !paiban.darkPreview })}
-                >
-                  <Icon name={paiban.darkPreview ? 'moon' : 'sun'} className="ic" size={13} /> 暗夜
-                </button>
-              </div>
-            </div>
           </div>
 
           {paiban.generating && (
