@@ -1774,41 +1774,42 @@ export default function Paiban() {
       <div className="paiban-grid">
         {/* 左卡：正文与 AI 智能排版 */}
         <div className="panel paiban-equal-panel">
-          <div className="panel-head">
+          <div className="panel-head paiban-panel-head">
             <h3>
-              <Icon name="layout" className="ic" size={17} /> 正文与 AI 智能排版
+              <Icon name="layout" className="ic" size={17} /> <span>正文与 AI 智能排版</span>
             </h3>
-            <div className="spacer" />
-            <Button
-              size="sm"
-              variant="bordered"
-              className="topic-outline-button"
-              isDisabled={paiban.generating}
-              onPress={() => {
-                void loadLibrary();
-                setImageModalOpen(true);
-              }}
-            >
-              <Icon name="image" className="ic" size={14} /> 插入图片
-              {selectedAssets.length > 0 && (
-                <span className="paiban-inline-badge">{selectedAssets.length}</span>
-              )}
-            </Button>
-            <div className="paiban-mini-tabs">
-              <button
-                type="button"
-                className={editorTab === 'source' ? 'active' : ''}
-                onClick={() => setEditorTab('source')}
+            <div className="paiban-head-actions">
+              <Button
+                size="sm"
+                variant="bordered"
+                className="topic-outline-button"
+                isDisabled={paiban.generating}
+                onPress={() => {
+                  void loadLibrary();
+                  setImageModalOpen(true);
+                }}
               >
-                原始文稿
-              </button>
-              <button
-                type="button"
-                className={editorTab === 'markdown' ? 'active' : ''}
-                onClick={() => setEditorTab('markdown')}
-              >
-                排版源码
-              </button>
+                <Icon name="image" className="ic" size={14} /> 插入图片
+                {selectedAssets.length > 0 && (
+                  <span className="paiban-inline-badge">{selectedAssets.length}</span>
+                )}
+              </Button>
+              <div className="paiban-mini-tabs">
+                <button
+                  type="button"
+                  className={editorTab === 'source' ? 'active' : ''}
+                  onClick={() => setEditorTab('source')}
+                >
+                  原始文稿
+                </button>
+                <button
+                  type="button"
+                  className={editorTab === 'markdown' ? 'active' : ''}
+                  onClick={() => setEditorTab('markdown')}
+                >
+                  排版源码
+                </button>
+              </div>
             </div>
           </div>
 
@@ -2039,46 +2040,53 @@ export default function Paiban() {
 
         {/* 右卡：微信公众号实时预览（与左卡严格等高） */}
         <div className="panel paiban-equal-panel paiban-preview-panel">
-          <div className="panel-head">
+          <div className="panel-head paiban-panel-head">
             <h3>
-              <Icon name="eye" className="ic" size={17} /> 公众号实时预览
+              <Icon name="eye" className="ic" size={17} /> <span>公众号实时预览</span>
               <span className="paiban-theme-active-chip">
                 <i style={{ background: activeTheme.colors.accent }} />
                 {paiban.styleSource === 'free' && !paiban.customOverride ? 'AI 自由设计' : activeTheme.name}
               </span>
             </h3>
-            <div className="spacer" />
-            <div className="paiban-ctrl-group">
-              <button
-                type="button"
-                className={paiban.previewDevice === 'mobile' ? 'active' : ''}
-                onClick={() => setPaiban({ previewDevice: 'mobile' })}
+            <div className="paiban-head-actions">
+              <Button
+                size="sm"
+                variant="bordered"
+                className="topic-outline-button"
+                onPress={() => setGalleryModalOpen(true)}
               >
-                <Icon name="smartphone" className="ic" size={13} /> 手机
-              </button>
-              <button
-                type="button"
-                className={paiban.previewDevice === 'desktop' ? 'active' : ''}
-                onClick={() => setPaiban({ previewDevice: 'desktop' })}
-              >
-                <Icon name="monitor" className="ic" size={13} /> 宽屏
-              </button>
-              <button
-                type="button"
-                className={paiban.darkPreview ? 'active' : ''}
-                onClick={() => setPaiban({ darkPreview: !paiban.darkPreview })}
-              >
-                <Icon name={paiban.darkPreview ? 'moon' : 'sun'} className="ic" size={13} /> 暗夜
-              </button>
+                <Icon name="layers" className="ic" size={14} /> 切换主题
+              </Button>
             </div>
-            <Button
-              size="sm"
-              variant="bordered"
-              className="topic-outline-button"
-              onPress={() => setGalleryModalOpen(true)}
-            >
-              <Icon name="layers" className="ic" size={14} /> 切换主题
-            </Button>
+          </div>
+
+          <div className="paiban-theme-strip-wrap">
+            <div className="paiban-controls-row">
+              <div className="spacer" />
+              <div className="paiban-ctrl-group">
+                <button
+                  type="button"
+                  className={paiban.previewDevice === 'mobile' ? 'active' : ''}
+                  onClick={() => setPaiban({ previewDevice: 'mobile' })}
+                >
+                  <Icon name="smartphone" className="ic" size={13} /> 手机
+                </button>
+                <button
+                  type="button"
+                  className={paiban.previewDevice === 'desktop' ? 'active' : ''}
+                  onClick={() => setPaiban({ previewDevice: 'desktop' })}
+                >
+                  <Icon name="monitor" className="ic" size={13} /> 宽屏
+                </button>
+                <button
+                  type="button"
+                  className={paiban.darkPreview ? 'active' : ''}
+                  onClick={() => setPaiban({ darkPreview: !paiban.darkPreview })}
+                >
+                  <Icon name={paiban.darkPreview ? 'moon' : 'sun'} className="ic" size={13} /> 暗夜
+                </button>
+              </div>
+            </div>
           </div>
 
           {paiban.generating && (

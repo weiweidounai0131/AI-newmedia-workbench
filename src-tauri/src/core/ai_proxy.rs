@@ -620,9 +620,19 @@ pub async fn generate_text_stream(
     user: &str,
     temperature: Option<f32>,
 ) -> Result<TextResult, String> {
+    let t_start = std::time::Instant::now();
     let snapshot = settings::resolve_request(CapId::Text, None)?;
     let client = build_http_client_for(&snapshot.provider.base_url, 150)?;
     let temp = temperature.unwrap_or(0.7);
+    let sys_chars = system.map(|s| s.chars().count()).unwrap_or(0);
+    let user_chars = user.chars().count();
+    crate::core::logger::info(
+        "ai_stream",
+        format!(
+            "start channel={channel} proto={:?} model={} sys_chars={sys_chars} user_chars={user_chars} temp={temp}",
+            snapshot.provider.protocol, snapshot.model
+        ),
+    );
 
     let _ = app.emit(
         "ai-stream",
@@ -741,14 +751,20 @@ pub async fn generate_text_stream(
     let mut raw_buf = String::new();
     let mut raw_all = String::new();
     let mut saw_finish_signal = false;
+    let mut ttft_ms: Option<u128> = None;
+    let headers_ms = t_start.elapsed().as_millis();
+    crate::core::logger::info(
+        "ai_stream",
+        format!("connected channel={channel} headers_ms={headers_ms} content_type={content_type}"),
+    );
 
     'stream: loop {
-        // 首字前容忍 75s（慢思考模型）；已有输出后空闲 18s 或收到 finish_reason 后 1.5s 即自动收尾，
-        // 彻底避免部分中转站发完正文后保持 Keep-Alive 不关闭 TCP 导致前端永远转圈卡死。
+        // 首字前容忍 75s（慢思考模型）；已有输出后空闲 15s 或收到 finish_reason 后 400ms 即自动收尾，
+        // 彻底避免部分中转站发完正文后保持 Keep-Alive 不关闭 TCP 导致前端长时间转圈。
         let idle_secs = if saw_finish_signal {
-            Duration::from_millis(1500)
+            Duration::from_millis(400)
         } else if !full_text.is_empty() {
-            Duration::from_secs(18)
+            Duration::from_secs(15)
         } else {
             Duration::from_secs(75)
         };
@@ -760,12 +776,28 @@ pub async fn generate_text_stream(
                 if !full_text.trim().is_empty() {
                     break 'stream;
                 }
+                crate::core::logger::error(
+                    "ai_stream",
+                    format!("chunk error channel={channel} elapsed_ms={} err={e}", t_start.elapsed().as_millis()),
+                );
                 return Err(format!("读取 AI 流式数据中断：{e}"));
             }
             Err(_) => {
                 if !full_text.trim().is_empty() {
+                    crate::core::logger::info(
+                        "ai_stream",
+                        format!(
+                            "idle_finish channel={channel} saw_finish={saw_finish_signal} elapsed_ms={} out_chars={}",
+                            t_start.elapsed().as_millis(),
+                            full_text.chars().count()
+                        ),
+                    );
                     break 'stream;
                 }
+                crate::core::logger::error(
+                    "ai_stream",
+                    format!("ttft timeout channel={channel} elapsed_ms={}", t_start.elapsed().as_millis()),
+                );
                 return Err("AI 首字响应超时，请稍后重试或切换模型".into());
             }
         };
@@ -793,6 +825,9 @@ pub async fn generate_text_stream(
                 }
                 let outcome = parse_sse_frame(snapshot.provider.protocol, data);
                 if let Some(delta) = outcome.delta {
+                    if ttft_ms.is_none() {
+                        ttft_ms = Some(t_start.elapsed().as_millis());
+                    }
                     full_text.push_str(&delta);
                     let _ = app.emit(
                         "ai-stream",
@@ -849,6 +884,17 @@ pub async fn generate_text_stream(
     if full_text.trim().is_empty() {
         return Err("上游未返回有效内容".into());
     }
+
+    crate::core::logger::info(
+        "ai_stream",
+        format!(
+            "done channel={channel} model={} ttft_ms={} total_ms={} out_chars={}",
+            snapshot.model,
+            ttft_ms.unwrap_or(0),
+            t_start.elapsed().as_millis(),
+            full_text.chars().count()
+        ),
+    );
 
     let _ = app.emit(
         "ai-stream",

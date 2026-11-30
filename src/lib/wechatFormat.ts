@@ -365,13 +365,16 @@ function resolveImgSrc(rawUrl: string, ctx: RenderCtx): string {
   return trimmed;
 }
 
+let inlineScopeSeq = 0;
+
 function renderInline(text: string, ctx: RenderCtx): string {
+  const scope = ++inlineScopeSeq;
   const codeSlots: string[] = [];
   const tagSlots: string[] = [];
   const stashTag = (html: string) => {
     const idx = tagSlots.length;
     tagSlots.push(html);
-    return `\u0002TAG_${idx}\u0002`;
+    return `\u0002T${scope}_${idx}\u0002`;
   };
 
   // 1. 行内代码
@@ -381,10 +384,10 @@ function renderInline(text: string, ctx: RenderCtx): string {
     });
     const idx = codeSlots.length;
     codeSlots.push(`<code style="${style}">${escapeHtml(code)}</code>`);
-    return `\u0001CODE_${idx}\u0001`;
+    return `\u0001C${scope}_${idx}\u0001`;
   });
 
-  // 2. 图片行内语法（直接入 tagSlots，彻底杜绝嵌套 </section> 被错误截断）
+  // 2. 图片行内语法（直接入 tagSlots；底部不显示图片名称/文件名）
   s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt: string, url: string) => {
     const src = resolveImgSrc(url, ctx);
     ctx.imageCount += 1;
@@ -399,16 +402,13 @@ function renderInline(text: string, ctx: RenderCtx): string {
       text_align: 'center',
       margin: '18px 0',
     });
-    const caption = alt.trim()
-      ? `<span style="display:block;margin-top:8px;font-size:13px;color:${ctx.darkPreview ? '#9ca3af' : '#86909c'};line-height:1.5;">${escapeHtml(alt.trim())}</span>`
-      : '';
     if (!src) {
       return stashTag(
         `<section style="${wrapStyle};padding:20px;border:1px dashed ${ctx.theme.colors.accent};border-radius:8px;color:#86909c;font-size:13px;">[图片素材：${escapeHtml(alt || url)}]</section>`,
       );
     }
     return stashTag(
-      `<section style="${wrapStyle}"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" style="${imgStyle}" />${caption}</section>`,
+      `<section style="${wrapStyle}"><img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" style="${imgStyle}" /></section>`,
     );
   });
 
@@ -432,7 +432,7 @@ function renderInline(text: string, ctx: RenderCtx): string {
     );
   });
 
-  // 4. 白名单透传微信编辑器行内样式标签（<u> / <s> / <span style="...">），支持嵌套递归
+  // 4. 白名单透传微信编辑器行内样式标签（<u> / <s> / <span style="...">），按 scope 隔离占位符支持任意深度嵌套
   let guard = 0;
   while (guard < 8) {
     guard += 1;
@@ -472,11 +472,13 @@ function renderInline(text: string, ctx: RenderCtx): string {
     .replace(/\*([^*\n]+)\*/g, `<em style="${emStyle}">$1</em>`)
     .replace(/~~([^~]+)~~/g, `<del style="opacity:0.65;text-decoration:line-through;">$1</del>`);
 
-  // 7. 还原占位符（按嵌套顺序从外往内）
-  for (let pass = 0; pass < 4 && s.includes('\u0002TAG_'); pass++) {
-    s = s.replace(/\u0002TAG_(\d+)\u0002/g, (_, n) => tagSlots[Number(n)] ?? '');
+  // 7. 仅还原当前 scope 写入的占位符，绝对不误伤外层未展开的占位符
+  const tagRe = new RegExp(`\\u0002T${scope}_(\\d+)\\u0002`, 'g');
+  const codeRe = new RegExp(`\\u0001C${scope}_(\\d+)\\u0001`, 'g');
+  for (let pass = 0; pass < 6 && s.includes(`\u0002T${scope}_`); pass++) {
+    s = s.replace(tagRe, (m, n) => tagSlots[Number(n)] ?? m);
   }
-  s = s.replace(/\u0001CODE_(\d+)\u0001/g, (_, n) => codeSlots[Number(n)] ?? '');
+  s = s.replace(codeRe, (m, n) => codeSlots[Number(n)] ?? m);
   return s;
 }
 
@@ -719,7 +721,10 @@ function renderTable(lines: string[], ctx: RenderCtx): string {
   return `<section style="overflow-x:auto;margin:18px 0;"><table style="${tableStyle}">${thead}${tbody}</table></section>`;
 }
 
-function applyLayoutWrapper(blocks: { isH1?: boolean; isH2: boolean; html: string }[], ctx: RenderCtx): string {
+function applyLayoutWrapper(
+  blocks: { isH1?: boolean; isH2: boolean; isStandaloneCard?: boolean; html: string }[],
+  ctx: RenderCtx,
+): string {
   const layout = ctx.theme.layout;
   if (layout === 'card' && ctx.theme.card) {
     const c = ctx.theme.card;
@@ -757,6 +762,12 @@ function applyLayoutWrapper(blocks: { isH1?: boolean; isH2: boolean; html: strin
         if (buf.length > 0) groups.push({ h2: hasH2, html: buf.join('\n') });
         buf = [b.html];
         hasH2 = true;
+      } else if (hasH2 && b.isStandaloneCard) {
+        // 遇到独立提示卡片/语义容器/分割线时自动结束当前时间轴节点，避免竖线拖穿文末警告卡
+        if (buf.length > 0) groups.push({ h2: true, html: buf.join('\n') });
+        buf = [];
+        hasH2 = false;
+        groups.push({ h2: false, html: b.html });
       } else {
         buf.push(b.html);
       }
@@ -815,7 +826,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
   };
 
   const lines = md.split('\n');
-  const blocks: { isH1?: boolean; isH2: boolean; html: string }[] = [];
+  const blocks: { isH1?: boolean; isH2: boolean; isStandaloneCard?: boolean; html: string }[] = [];
   let i = 0;
 
   while (i < lines.length) {
@@ -880,7 +891,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
         i += 1;
       }
       i += 1;
-      blocks.push({ isH2: false, html: renderContainer(kind, cTitle, bodyLines, ctx) });
+      blocks.push({ isH2: false, isStandaloneCard: true, html: renderContainer(kind, cTitle, bodyLines, ctx) });
       continue;
     }
 
@@ -900,7 +911,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
         border_top: `1px solid ${darkPreview ? 'rgba(255,255,255,0.14)' : theme.colors.hr_color || '#e5e7eb'}`,
         margin: '26px 0',
       });
-      blocks.push({ isH2: false, html: `<hr style="${hrStyle}" />` });
+      blocks.push({ isH2: false, isStandaloneCard: true, html: `<hr style="${hrStyle}" />` });
       i += 1;
       continue;
     }
@@ -953,6 +964,7 @@ export function renderWechatArticle(markdownInput: string, options: FormatRender
         const textColor = darkPreview ? '#e4e4e7' : theme.colors.primary || '#333333';
         blocks.push({
           isH2: false,
+          isStandaloneCard: true,
           html: `<section style="margin:20px 0;padding:14px 16px;border-left:4px solid ${meta.border};background:${bg};border-radius:8px;"><section style="font-size:14px;font-weight:700;color:${meta.border};margin-bottom:6px;">${meta.icon} ${escapeHtml(cTitle)}</section>${body.map((b) => `<p style="margin:0 0 6px 0;font-size:${fontSize - 1}px;line-height:1.75;color:${textColor};">${renderInline(b, ctx)}</p>`).join('')}</section>`,
         });
       } else {
@@ -1225,7 +1237,7 @@ export function getThemePromptGuide(theme: WechatTheme): ThemePromptGuide {
   } else if (layout === 'timeline') {
     layoutLabel = '纵向时间轴叙事 (timeline)';
     layoutRule =
-      '本主题为【时间轴】骨架：每个 `##` 二级标题左侧都会自动生成时间节点圆点与垂直连线！请按「步骤 / 阶段 / 事件演进」组织 3~6 个 `##` 节点（如「第一步：…」「阶段一：…」），每节紧凑推进，配合 `> [!tip]` 或 `:::steps` 强化实操感。';
+      '本主题为【时间轴】骨架：每个 `##` 二级标题左侧都会自动生成时间节点圆点与垂直连线！仅当原文明确包含多个大章节阶段或发展时间线时才使用 `##` 节点；简短的 1/2/3 操作清单请保持普通有序列表 `1. / 2. / 3.`，切勿把几句短清单硬改成多个 `##` 标题。';
     recommendedCards = ['时间轴 ## 节点', '时间线 :::timeline', '步骤卡 :::steps', '贴士 [!tip]'];
   } else if (layout === 'hero') {
     layoutLabel = '杂志头图沉浸骨架 (hero)';
@@ -1305,26 +1317,29 @@ export function recommendThemesForText(text: string): ThemeRecommendation[] {
     ];
   }
 
+  const hasTimeline = /(时间线|发展史|演进|大事记|历程|复盘|202\d年|阶段一|阶段二)/.test(src);
   const hasSteps = /(第一步|第二步|第三步|步骤|攻略|教程|实操|三步|四步|五步|怎么|如何|方法)/i.test(src);
   const hasStats = /(\d+%|\d+\s*(倍|万|亿|MB|GB|小时|分钟|元|块)|对比|数据|评测|榜单|实测)/i.test(src);
   const hasDialogue = /(问[:：]|答[:：]|采访|访谈|对话|圆桌|他说|她说|提问)/.test(src);
   const hasTech = /(AI|WiFi|路由器|光猫|代码|工具|软件|系统|模型|芯片|效率|产品|手机|电脑|开源)/i.test(src);
   const hasStory = /(那天|晚上|其实|故事|回忆|情绪|生活|出差|旅行|咖啡|感悟|焦虑|治愈)/.test(src);
 
+  if (hasTech) {
+    picks.push({ id: 'sspai', reason: '数码/效率实用干货，少数派质感' });
+    picks.push({ id: 'bytedance', reason: '逻辑清晰清爽，通用科技排布' });
+  }
   if (hasSteps) {
-    picks.push({ id: 'timeline-green', reason: '含实操步骤，时间轴节点最清晰' });
-    picks.push({ id: 'warm-card', reason: '分节独立卡片，手机端一步一卡' });
+    picks.push({ id: 'warm-card', reason: '干净暖光排版，实用攻略耐读' });
+    picks.push({ id: 'notion-doc', reason: '极简清爽文档流，步骤一目了然' });
+  }
+  if (hasTimeline) {
+    picks.push({ id: 'timeline-green', reason: '含阶段/历程演进，时间轴更清晰' });
   }
   if (hasStats) {
-    picks.push({ id: 'data-report', reason: '含数据/对比信息，适配数据简报' });
+    picks.push({ id: 'data-report', reason: '含数据/实测对比，适配数据简报' });
   }
   if (hasDialogue) {
     picks.push({ id: 'interview', reason: '含对话/问答视角，契合圆桌访谈' });
-  }
-  if (hasTech) {
-    picks.push({ id: 'sspai', reason: '数码/效率实用干货，少数派质感' });
-    picks.push({ id: 'bytedance', reason: '科技逻辑清晰，字节蓝清爽醒目' });
-    picks.push({ id: 'apple-gradient', reason: '苹果极简卡片，科技高级感' });
   }
   if (hasStory) {
     picks.push({ id: 'kami-ink', reason: '带叙事生活感，纸墨排版耐读' });

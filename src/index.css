@@ -1049,21 +1049,37 @@ section[role="dialog"] footer{display:flex;align-items:center}
 .paiban-topbar-left,.paiban-topbar-right{
   display:flex;align-items:center;flex-wrap:wrap;gap:8px;
 }
+.paiban-topbar button{
+  white-space:nowrap;flex-shrink:0;
+}
 .paiban-source-pill{
   font-size:12px;color:var(--accent-ink);background:var(--accent-weak);
   border:1px solid var(--accent-line);border-radius:999px;padding:3px 10px;
   max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 .paiban-grid{
-  display:grid;grid-template-columns:minmax(380px,46%) minmax(420px,54%);
+  display:grid;grid-template-columns:minmax(0,46%) minmax(0,54%);
   gap:16px;align-items:stretch;
-}
-@media(max-width:1120px){
-  .paiban-grid{grid-template-columns:1fr;}
 }
 .paiban-equal-panel{
   height:clamp(780px,calc(100vh - 108px),1040px);
   display:flex;flex-direction:column;overflow:hidden;min-width:0;
+}
+@media(max-width:1180px){
+  .paiban-grid{grid-template-columns:1fr;}
+  .paiban-equal-panel{height:760px;}
+}
+.paiban-panel-head{
+  flex-wrap:wrap;justify-content:space-between;row-gap:8px;column-gap:10px;
+}
+.paiban-panel-head h3{
+  white-space:nowrap;flex-shrink:0;min-width:0;
+}
+.paiban-head-actions{
+  display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;
+}
+.paiban-head-actions button{
+  white-space:nowrap;flex-shrink:0;
 }
 .paiban-left-body{
   flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;overflow:visible;
@@ -1089,12 +1105,13 @@ section[role="dialog"] footer{display:flex;align-items:center}
   max-height:360px;
 }
 .paiban-mini-tabs{
-  display:inline-flex;align-items:center;gap:2px;padding:2px;
+  display:inline-flex;align-items:center;gap:2px;padding:2px;flex-shrink:0;
   border-radius:8px;background:var(--surface-2);border:1px solid var(--border);
 }
 .paiban-mini-tabs button{
   border:0;background:transparent;color:var(--text-2);font-size:12px;font-weight:500;
   padding:4px 10px;border-radius:6px;cursor:pointer;transition:all .16s ease;
+  white-space:nowrap;flex-shrink:0;
 }
 .paiban-mini-tabs button.active{
   background:var(--surface);color:var(--text);box-shadow:var(--shadow-sm);
@@ -1207,16 +1224,16 @@ section[role="dialog"] footer{display:flex;align-items:center}
   display:flex;flex-direction:column;overflow:hidden;
 }
 .paiban-theme-active-chip{
-  display:inline-flex;align-items:center;gap:6px;margin-left:8px;
-  font-size:12px;font-weight:500;color:var(--text-2);
+  display:inline-flex;align-items:center;gap:6px;margin-left:6px;
+  font-size:12px;font-weight:500;color:var(--text-2);white-space:nowrap;flex-shrink:0;
   background:var(--surface-2);border:1px solid var(--border);border-radius:999px;padding:2px 10px;
 }
 .paiban-theme-active-chip i{
-  width:8px;height:8px;border-radius:999px;display:inline-block;
+  width:8px;height:8px;border-radius:999px;display:inline-block;flex-shrink:0;
 }
 .paiban-theme-strip-wrap{
-  padding:10px 14px;border-bottom:1px solid var(--border);
-  background:var(--surface);display:flex;flex-direction:column;gap:9px;
+  padding:8px 14px;border-bottom:1px solid var(--border);
+  background:var(--surface);display:flex;flex-direction:column;gap:8px;flex-shrink:0;
 }
 .paiban-group-pills{
   display:flex;flex-wrap:wrap;gap:6px;
@@ -1254,13 +1271,13 @@ section[role="dialog"] footer{display:flex;align-items:center}
   display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding-top:2px;
 }
 .paiban-ctrl-group{
-  display:inline-flex;align-items:center;gap:4px;
+  display:inline-flex;align-items:center;gap:5px;flex-shrink:0;flex-wrap:nowrap;
 }
-.paiban-ctrl-group > .tiny{margin-right:2px;color:var(--text-3);}
+.paiban-ctrl-group > .tiny{margin-right:2px;color:var(--text-3);white-space:nowrap;}
 .paiban-ctrl-group button{
-  display:inline-flex;align-items:center;gap:4px;
+  display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex-shrink:0;
   border:1px solid var(--border);background:var(--surface-2);color:var(--text-2);
-  font-size:11.5px;padding:3px 8px;border-radius:6px;cursor:pointer;transition:all .14s;
+  font-size:12px;padding:4px 9px;border-radius:6px;cursor:pointer;transition:all .14s;
 }
 .paiban-ctrl-group button.active{
   border-color:var(--accent);background:var(--accent-weak);color:var(--accent-ink);font-weight:600;

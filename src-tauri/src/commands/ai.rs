@@ -435,38 +435,11 @@ fn strip_outer_markdown_fence(raw: &str) -> String {
 
 fn paiban_container_spec() -> &'static str {
     concat!(
-        "【可选微信语义容器语法参考（严禁滥用！仅在原文天然契合时极度克制地选用）】\n",
-        "核心克制原则：\n",
-        "- 绝大部分正文应当保持干净的普通段落、普通有序/无序列表与适度 **加粗**，交给视觉主题本身排版，切忌把整篇文章都塞进花哨卡片里！\n",
-        "- 300 字以内的短文通常只需 0~1 个容器（例如文末本身写了「小提醒：……」才只把这句包成 `> [!warning] 小提醒`，其余保持普通段落与列表）；1000 字以上的长文也最多选用 1~3 处最画龙点睛的容器，宁缺毋滥。\n",
-        "- 严禁为了凑容器而凭空编造原稿没有的导语、数据、总结或点赞引导！\n\n",
-        "可用语法（仅在确实匹配原文对应内容时按需选用）：\n",
-        "1. 语义提示框（当原文明确出现「小提醒/注意事项/避坑/实用建议/核心提示」时优先选用）：\n",
-        "   > [!warning] 小提醒\n",
-        "   > 提醒正文\n",
-        "   （还支持 `[!tip]` 实用贴士、`[!important]` 核心观点、`[!note]` 补充说明、`[!callout]` 主题色提示）\n",
-        "2. 引言导读卡（仅当原文开头自带独立引言/导语时选用）：\n",
-        "   :::intro[引言]\n",
-        "   原文导语\n",
-        "   :::\n",
-        "3. 步骤卡（仅当原文明确是复杂多阶段操作教程且适合卡片化时选用；简短 1/2/3 清单保持普通有序列表即可）：\n",
-        "   :::steps[标题]\n",
-        "   步骤名 | 原文步骤内容\n",
-        "   :::\n",
-        "4. 金句卡（仅当原文存在独立金句需要视觉留白强调时选用）：\n",
-        "   - 白底轻阴影金句：`>> 原文金句`\n",
-        "   - 居中顶线金句：`>>> 原文金句`\n",
-        "   - 带署名引号卡：`:::quote[署名]` ... `:::`\n",
-        "5. 数据卡（仅当原文专门列举一组对比指标且拆成横排更清晰时选用）：\n",
-        "   :::stat\n",
-        "   数值 | 指标说明\n",
-        "   :::\n",
-        "6. 双列对比卡（仅当原文明确做 A vs B 方案对比时选用）：\n",
-        "   :::compare[对比标题]\n",
-        "   左侧项 | 说明\n",
-        "   右侧项 | 说明\n",
-        "   :::\n",
-        "7. 时间线卡（`:::timeline[标题]`）、访谈对话气泡（`:::dialogue[标题]`）、多图横滑画廊（`:::gallery[标题]`）、文末寄语（`:::byline[标题]`）、结束符（`:::end[文字]`）：仅当原文已有对应内容时选用，绝不无中生有。"
+        "【容器使用铁律（宁缺毋滥）】\n",
+        "- 大部分正文保持干净普通段落、普通有序/无序列表（`1. ` / `- `）与少量 `**加粗**`。\n",
+        "- 短文（≤400字）只用 0~1 个容器（例如仅把文末「小提醒：…」包成 `> [!warning] 小提醒`）；长文最多 1~3 个。\n",
+        "- 严禁把简短的 `1. / 2. / 3.` 清单改成多个 `##` 二级标题！清单就用普通有序列表 `1. ...`。\n",
+        "- 常用容器：`> [!warning] 小提醒` / `> [!tip] 贴士` / `> [!important] 重点` / `:::intro[引言]...:::` / `:::steps[标题]`(`步骤|说明`)`:::` / `>> 金句` / `:::stat`(`数值|说明`)`:::` / `:::compare[标题]`(`左|右`)`:::`。"
     )
 }
 
@@ -590,7 +563,7 @@ pub async fn paiban_format(app: AppHandle, req: PaibanFormatReq) -> Result<Paiba
     user_parts.push(format!("待排版原文如下：\n{}", req.content.trim()));
 
     let user = user_parts.join("\n\n");
-    let r = ai_proxy::generate_text_stream(&app, "paiban-out", Some(&system), &user, None).await?;
+    let r = ai_proxy::generate_text_stream(&app, "paiban-out", Some(&system), &user, Some(0.25)).await?;
     let stripped = strip_outer_markdown_fence(&r.text);
     let (body, suggested_theme_id, custom_accent, custom_layout) = if is_free {
         parse_free_design_header(&stripped)
@@ -646,7 +619,7 @@ pub async fn paiban_optimize(app: AppHandle, req: PaibanOptimizeReq) -> Result<T
     ]
     .join("\n\n");
 
-    let r = ai_proxy::generate_text_stream(&app, "paiban-out", Some(&system), &user, None).await?;
+    let r = ai_proxy::generate_text_stream(&app, "paiban-out", Some(&system), &user, Some(0.25)).await?;
     Ok(TextOutResp {
         out: strip_outer_markdown_fence(&r.text),
         model: r.model,
