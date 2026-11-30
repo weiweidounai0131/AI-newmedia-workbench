@@ -1167,11 +1167,23 @@ export function buildStandaloneWechatHtml(
 </html>`;
 }
 
-/** 一键写入系统富文本剪贴板，支持直接 Cmd+V / Ctrl+V 粘贴到微信公众号编辑器 */
+/** 一键写入系统富文本剪贴板（Tauri 优先走原生 NSPasteboard public.html / CF_HTML），支持直接 Cmd+V / Ctrl+V 粘贴到微信公众号编辑器 */
 export async function copyWechatRichHtml(html: string, plainText: string): Promise<boolean> {
+  // 1. Tauri 桌面端优先调用系统原生剪贴板，100% 写入 public.html / CF_HTML 真富文本
+  try {
+    const { isTauriRuntime, tauriInvoke } = await import('../api/tauriBridge');
+    if (isTauriRuntime()) {
+      await tauriInvoke('copy_rich_html', { html, plainText: plainText || ' ' });
+      return true;
+    }
+  } catch {
+    // 失败时回退到 Web 剪贴板 API
+  }
+
   try {
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-      const htmlBlob = new Blob([html], { type: 'text/html' });
+      const wrapped = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><!--StartFragment-->${html}<!--EndFragment--></body></html>`;
+      const htmlBlob = new Blob([wrapped], { type: 'text/html' });
       const textBlob = new Blob([plainText || ' '], { type: 'text/plain' });
       await navigator.clipboard.write([
         new ClipboardItem({
@@ -1182,7 +1194,7 @@ export async function copyWechatRichHtml(html: string, plainText: string): Promi
       return true;
     }
   } catch {
-    // WKWebView / 非安全上下文回退至 contenteditable 富文本选区复制
+    // 非安全上下文回退至 contenteditable 富文本选区复制
   }
 
   const host = document.createElement('div');

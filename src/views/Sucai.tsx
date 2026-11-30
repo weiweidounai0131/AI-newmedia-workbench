@@ -6,15 +6,16 @@ import { Icon } from '../icons';
 import { ActivePill, MOTION_SPRING, PageTransition, StaggerItem, m } from '../motion';
 import { useToastMsg } from '../lib/ui';
 
-const FOLDERS: ('选题' | '创意' | '洗稿' | '图片')[] = ['选题', '创意', '洗稿', '图片'];
-const FOLDER_META: Record<'选题' | '创意' | '洗稿' | '图片', { icon: string; desc: string; color: string }> = {
+const FOLDERS: ('选题' | '创意' | '洗稿' | '排版' | '图片')[] = ['选题', '创意', '洗稿', '排版', '图片'];
+const FOLDER_META: Record<'选题' | '创意' | '洗稿' | '排版' | '图片', { icon: string; desc: string; color: string }> = {
   选题: { icon: 'target', desc: '热榜与搜索选题表 (.xlsx)', color: '#159a58' },
   创意: { icon: 'spark', desc: '借势创意文案 (.docx)', color: '#7c3aed' },
   洗稿: { icon: 'pen', desc: '识别与改写稿件 (.docx)', color: '#2563eb' },
+  排版: { icon: 'layout', desc: '公众号排版成品 (.html)', color: '#0891b2' },
   图片: { icon: 'image', desc: 'AI 成品海报与配图', color: '#ea580c' },
 };
 
-type LibraryStatus = { rootDir: string | null; missingFolders: ('选题' | '创意' | '洗稿' | '图片')[]; ready: boolean; files: LibFile[] };
+type LibraryStatus = { rootDir: string | null; missingFolders: ('选题' | '创意' | '洗稿' | '排版' | '图片')[]; ready: boolean; files: LibFile[] };
 
 function sizeText(bytes?: number) {
   if (!bytes) return '0 KB';
@@ -196,7 +197,7 @@ export default function Sucai() {
               {status?.rootDir ? '尚未在所选目录创建分类文件夹' : '尚未设置本地素材库目录'}
             </div>
             <div className="tiny">
-              {status?.rootDir ? `目录：${status.rootDir}（缺少：${status.missingFolders.join('、')}）` : '选择本地目录后，工作台会自动在其中创建选题、创意、洗稿、图片四个文件夹。'}
+              {status?.rootDir ? `目录：${status.rootDir}（缺少：${status.missingFolders.join('、')}）` : '选择本地目录后，工作台会自动在其中创建选题、创意、洗稿、排版、图片五个文件夹。'}
             </div>
             <Button size="sm" color="primary" onPress={() => setSetupOpen(true)}>
               {status?.rootDir ? '创建分类文件夹' : '选择本地目录'}
@@ -228,7 +229,7 @@ export default function Sucai() {
                     <div className="sucai-kpi-card">
                       <span className="sucai-kpi-label">素材总计</span>
                       <strong className="sucai-kpi-val">{lib.length}</strong>
-                      <span className="tiny">4 个分类目录同步</span>
+                      <span className="tiny">5 个分类目录同步</span>
                     </div>
                     <div className="sucai-kpi-card">
                       <span className="sucai-kpi-label">今日更新</span>
@@ -335,7 +336,7 @@ export default function Sucai() {
                     ) : (
                       <div className="sucai-empty" style={{ padding: '28px 16px' }}>
                         <Icon name="archive" className="ic" size={26} />
-                        <div>素材库暂无文件，去选题、创意、洗稿或出图模块导出即可同步展示</div>
+                        <div>素材库暂无文件，去选题、创意、洗稿、排版或出图模块导出即可同步展示</div>
                       </div>
                     )}
                   </div>
@@ -407,7 +408,7 @@ export default function Sucai() {
             <ModalBody>
               {!status?.rootDir ? (
                 <>
-                  <div className="tiny">选择一个本地目录。工作台会在其中创建“选题 / 创意 / 洗稿 / 图片”四个文件夹；实体文件始终由你的电脑保存。</div>
+                  <div className="tiny">选择一个本地目录。工作台会在其中创建“选题 / 创意 / 洗稿 / 排版 / 图片”五个文件夹；实体文件始终由你的电脑保存。</div>
                   <Input value={rootInput} onValueChange={setRootInput} placeholder="选择或填写本地目录" />
                   <Button variant="bordered" className="topic-outline-button" onPress={() => void chooseRoot()}>
                     <Icon name="folder" className="ic" size={14} /> 选择本地目录

@@ -65,21 +65,6 @@ type ToolbarMenu =
   | 'list'
   | 'container';
 
-const DEMO_ARTICLE = `# 为什么轻量化原生工具，正在成为创作者的新生产力底座？
-
-:::intro[引言]
-做新媒体内容最消耗心力的，往往不是灵光一闪的写作瞬间，而是每天在十几个网页标签、解析工具与 AI 对话窗口之间来回切换。
-:::
-
-过去桌面工具动辄捆绑完整浏览器内核与运行环境，不仅启动缓慢，还常常因为环境依赖让创作者望而却步。把**选题、洗稿、生图、排版与本地归档**收束在同一条零摩擦工作流里，才能真正释放日更效率。
-
-1. 每天打开工作台扫一眼四平台风向，把高潜选题一键收入选题表。
-2. 链接自动解析核心结构，流式重构个人观点，顺手调用多协议模型生成专属配图。
-3. 自由挑选主题或让 AI 自由设计，复制即贴进公众号后台。
-
-> [!warning] 小提醒
-> 粘贴进微信公众号编辑器后，若包含本地大图，可先确认图片已成功转存后再发布。`;
-
 const INLINE_FONT_SIZES = ['13px', '14px', '15px', '16px', '17px', '18px', '20px', '22px'];
 const INLINE_FONT_FAMILIES: { id: FontFamilyPreset; label: string }[] = [
   { id: 'default', label: '默认字体' },
@@ -250,6 +235,7 @@ export default function Paiban() {
   const creativeTitle = useApp((s) => s.creative.title);
   const creativeTable = useApp((s) => s.creativeTable);
   const lib = useApp((s) => s.lib);
+  const rootDir = useApp((s) => s.settings?.rootDir || null);
   const toast = useToastMsg();
 
   const [editorTab, setEditorTab] = useState<'source' | 'markdown'>(
@@ -1081,8 +1067,12 @@ export default function Paiban() {
     try {
       const title = paiban.title.trim() || '公众号排版成品';
       const fullHtml = buildStandaloneWechatHtml(title, rendered.html, activeTheme, paiban.darkPreview);
-      const saved = await api.saveHtmlFile(`${title}-${activeTheme.name}.html`, fullHtml);
-      if (saved) toast('独立 HTML 排版稿已保存', 'success');
+      const defaultDir = rootDir ? `${rootDir.replace(/[\\/]+$/, '')}/排版` : null;
+      const saved = await api.saveHtmlFile(`${title}-${activeTheme.name}.html`, fullHtml, defaultDir);
+      if (saved) {
+        void loadLibrary();
+        toast('独立 HTML 排版稿已保存', 'success');
+      }
     } catch (e: any) {
       toast(e?.message || '导出 HTML 失败', 'danger');
     }
@@ -1097,30 +1087,14 @@ export default function Paiban() {
     try {
       const title = paiban.title.trim() || '公众号排版成品';
       const fullHtml = buildStandaloneWechatHtml(title, rendered.html, activeTheme, paiban.darkPreview);
-      await exportHtmlToLib(`排版+${title}+${activeTheme.name}`, fullHtml);
-      toast(`已归档至素材库 · 洗稿 / 排版+${title}+${activeTheme.name}.html`, 'success');
+      const fileLabel = `${title}-${activeTheme.name}`;
+      await exportHtmlToLib(fileLabel, fullHtml);
+      toast(`已归档至素材库 · 排版 / ${fileLabel}.html`, 'success');
     } catch (e: any) {
       toast(e?.message || '请先在素材库设置本地目录', 'warning');
     } finally {
       setArchiving(false);
     }
-  }
-
-  function loadDemo() {
-    pushUndoSnapshot(true);
-    const top = recommendThemesForText(DEMO_ARTICLE)[0];
-    autoAppliedSourceRef.current = DEMO_ARTICLE.trim();
-    setPaiban({
-      title: '为什么轻量化原生工具，正在成为创作者的新生产力底座？',
-      sourceText: DEMO_ARTICLE,
-      formattedMd: DEMO_ARTICLE,
-      sourceLabel: '内置示例',
-      styleSource: 'theme',
-      customOverride: null,
-      ...(top ? { themeId: top.theme.id } : {}),
-    });
-    setEditorTab('markdown');
-    toast('已载入排版示例', 'success');
   }
 
   /** 微信公众号官方风格富文本编辑工具栏（带撤销/重做图标、B/I/U/S 开关切换、无色填充高亮、容器弹层智能防遮挡） */
@@ -1733,9 +1707,6 @@ export default function Paiban() {
               <Icon name="pen" className="ic" size={14} /> 导入最新洗稿
             </Button>
           )}
-          <Button size="sm" variant="light" onPress={loadDemo}>
-            <Icon name="spark" className="ic" size={14} /> 载入示例
-          </Button>
           {paiban.sourceLabel && <span className="paiban-source-pill">{paiban.sourceLabel}</span>}
         </div>
 
@@ -2134,14 +2105,6 @@ export default function Paiban() {
                 <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                   <Button size="sm" color="primary" onPress={() => setImportModalOpen(true)}>
                     导入文稿
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="bordered"
-                    className="topic-outline-button"
-                    onPress={loadDemo}
-                  >
-                    载入示例
                   </Button>
                 </div>
               </div>

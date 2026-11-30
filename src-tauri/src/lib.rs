@@ -27,6 +27,7 @@ pub fn run() {
             commands::system::check_ffmpeg_status,
             commands::system::write_client_log,
             commands::system::open_external_url,
+            commands::system::copy_rich_html,
             // 自动更新（阿里云 OSS + Cloudflare R2 + GitHub Releases 三源自动切换）
             commands::updater::get_update_status,
             commands::updater::check_for_updates,

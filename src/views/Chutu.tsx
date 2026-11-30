@@ -15,8 +15,8 @@ export default function Chutu() {
   const toast = useToastMsg();
   const [optimizeHint, setOptimizeHint] = useState('');
   const [usedProvider, setUsedProvider] = useState<'api' | 'codex' | null>(null);
-  const [imageProviderLabel, setImageProviderLabel] = useState('SudoCode');
-  const [imageModel, setImageModel] = useState('gpt-image-2');
+  const [imageProviderLabel, setImageProviderLabel] = useState('');
+  const [imageModel, setImageModel] = useState('');
   const [imageConfigured, setImageConfigured] = useState(false);
 
   // 统一以「设置 → 图片生成配置」当前勾选项为唯一事实源，无歧义
@@ -25,9 +25,9 @@ export default function Chutu() {
       const image = summary.caps.find((cap) => cap.cap === 'image');
       if (!image) return;
       const isCodex = image.provider === 'codex-cli';
-      setImageProviderLabel(image.providerLabel || (isCodex ? 'Codex CLI' : 'SudoCode'));
       const activeCfg = image.configurations.find((c) => c.active);
-      setImageModel(activeCfg?.modelLabel || image.model || 'gpt-image-2');
+      setImageProviderLabel(image.providerLabel || (isCodex ? 'Codex CLI' : ''));
+      setImageModel(activeCfg?.modelLabel || image.model || '');
       setImageConfigured(Boolean(image.configured));
       const nextProvider = isCodex ? 'codex' : 'api';
       if (chutu.provider !== nextProvider) {
@@ -140,7 +140,9 @@ export default function Chutu() {
               >
                 {chutu.provider === 'codex'
                   ? 'Codex CLI · 本机订阅'
-                  : `${imageProviderLabel} · ${imageModel}${imageConfigured ? '' : '（未配置）'}`}
+                  : imageProviderLabel && imageModel
+                    ? `${imageProviderLabel} · ${imageModel}${imageConfigured ? '' : '（未配置）'}`
+                    : '未配置图片模型（请前往设置添加）'}
               </span>
               <button
                 type="button"

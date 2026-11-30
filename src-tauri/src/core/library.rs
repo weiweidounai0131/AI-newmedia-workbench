@@ -12,7 +12,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::core::settings;
 
-pub const FOLDERS: [&str; 4] = ["选题", "创意", "洗稿", "图片"];
+pub const FOLDERS: [&str; 5] = ["选题", "创意", "洗稿", "排版", "图片"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,6 +83,7 @@ fn kind_for(folder: &str, name: &str) -> Option<&'static str> {
     let lower = name.to_lowercase();
     match folder {
         "选题" => lower.ends_with(".xlsx").then_some("x"),
+        "排版" => (lower.ends_with(".html") || lower.ends_with(".htm")).then_some("h"),
         "洗稿" | "创意" => {
             if lower.ends_with(".docx") {
                 Some("w")
@@ -162,6 +163,17 @@ fn scan_files(root: Option<&str>) -> Vec<LibFile> {
 
 pub fn status() -> LibraryStatus {
     let root_dir = settings::current_root_dir();
+    // 平滑兼容老版本已初始化过 4 个目录的素材库：自动补齐新增的「排版」目录
+    if let Some(ref root) = root_dir {
+        let root_path = Path::new(root);
+        let legacy_ready = ["选题", "创意", "洗稿", "图片"]
+            .iter()
+            .all(|f| root_path.join(f).is_dir());
+        let paiban_dir = root_path.join("排版");
+        if legacy_ready && !paiban_dir.is_dir() {
+            let _ = fs::create_dir_all(&paiban_dir);
+        }
+    }
     let missing = missing_folders(root_dir.as_deref());
     let ready = root_dir.is_some() && missing.is_empty();
     let files = scan_files(root_dir.as_deref());

@@ -135,7 +135,7 @@ export interface PlatformCooldowns {
 
 export interface LibraryResp {
   rootDir: string | null;
-  missingFolders: ('选题' | '创意' | '洗稿' | '图片')[];
+  missingFolders: ('选题' | '创意' | '洗稿' | '排版' | '图片')[];
   ready: boolean;
   files: LibFile[];
 }
@@ -476,8 +476,12 @@ export const api = {
     return filePath;
   },
 
-  /** 系统原生「另存为」导出独立公众号排版 HTML */
-  saveHtmlFile: async (defaultName: string, htmlContent: string): Promise<string | null> => {
+  /** 系统原生「另存为」导出独立公众号排版 HTML（若已配置素材库则默认定位到素材库「排版」文件夹） */
+  saveHtmlFile: async (
+    defaultName: string,
+    htmlContent: string,
+    defaultDir?: string | null,
+  ): Promise<string | null> => {
     const cleanName = /\.html?$/i.test(defaultName) ? defaultName : `${defaultName}.html`;
     if (!isTauriRuntime()) {
       const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
@@ -489,9 +493,11 @@ export const api = {
       URL.revokeObjectURL(url);
       return cleanName;
     }
+    const normalizedDir = defaultDir ? defaultDir.replace(/[\\/]+$/, '') : '';
+    const defaultPath = normalizedDir ? `${normalizedDir}/${cleanName}` : cleanName;
     const filePath = await save({
       title: '导出公众号排版 HTML',
-      defaultPath: cleanName,
+      defaultPath,
       filters: [{ name: 'HTML 网页', extensions: ['html'] }],
     });
     if (!filePath) return null;

@@ -3,6 +3,7 @@ import { Button, Input, Spinner, Modal, ModalContent, ModalHeader, ModalBody, Mo
 import { useApp, setSettings, setView, type CapId, type CapabilityModelConfigSummary } from '../store/appStore';
 import { api, type ProviderDraftRequest, type UpdateStatus } from '../api/client';
 import { Icon } from '../icons';
+import { triggerReplaySplash } from '../motion';
 import { useToastMsg } from '../lib/ui';
 import appIcon from '../assets/app-icon.png';
 
@@ -768,7 +769,7 @@ export default function Settings() {
             <div className="s-main">
               <div className="s-t">导出根目录</div>
               <div className="s-d">
-                所有导出的 Excel、Word 和图片都会直接保存到此目录下的“选题 / 创意 / 洗稿 / 图片”文件夹中；可放在 iCloud 或 OneDrive 自动同步。
+                所有导出的 Excel、Word、排版 HTML 和图片都会直接保存到此目录下的“选题 / 创意 / 洗稿 / 排版 / 图片”文件夹中；可放在 iCloud 或 OneDrive 自动同步。
               </div>
             </div>
           </div>
@@ -794,7 +795,7 @@ export default function Settings() {
               <div className="s-t" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>
                 {settings?.rootDir || '~/Documents/AI新媒体工作台'}
               </div>
-              <div className="s-d">选题 / 创意 / 洗稿 / 图片。文件实际保存在本机，可在电脑文件夹中管理。</div>
+              <div className="s-d">选题 / 创意 / 洗稿 / 排版 / 图片。文件实际保存在本机，可在电脑文件夹中管理。</div>
             </div>
           </div>
         </div>
@@ -903,6 +904,15 @@ export default function Settings() {
       <div className="panel about-panel">
         <div className="panel-head">
           <h3><Icon name="info" className="ic" size={18} /> 关于</h3>
+          <div className="spacer" />
+          <Button
+            size="sm"
+            variant="bordered"
+            className="topic-outline-button"
+            onPress={() => triggerReplaySplash()}
+          >
+            <Icon name="spark" className="ic" size={14} /> 预览开屏动画
+          </Button>
         </div>
         <div className="panel-body">
           <div className="about-content">
@@ -911,7 +921,7 @@ export default function Settings() {
               <div className="about-name">AI新媒体工作台</div>
               <div className="about-meta">版本：{appVersion || '读取中…'}</div>
               <div className="about-meta">开发者：jiangjiawei</div>
-              <p>面向日常新媒体内容创作的本地工作台，覆盖选题、创意、洗稿、提示词、出图与本地素材归档。</p>
+              <p>面向日常新媒体内容创作的本地工作台，覆盖选题、创意、洗稿、提示词、出图、公众号排版与本地素材归档。</p>
               <div className="about-copyright">Copyright © 2026 jiangjiawei. 保留所有权利。</div>
             </div>
           </div>

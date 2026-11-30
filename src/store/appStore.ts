@@ -77,7 +77,7 @@ export interface SettingsSummary {
 }
 
 export type LibKind = 'x' | 'w' | 'i' | 'h';
-export type SucaiTab = 'overview' | '选题' | '创意' | '洗稿' | '图片';
+export type SucaiTab = 'overview' | '选题' | '创意' | '洗稿' | '排版' | '图片';
 
 export interface ChutuHistoryItem {
   id: string;
@@ -93,7 +93,7 @@ export interface PaibanUploadedAsset {
   dataUrl: string;
 }
 export interface LibFile {
-  folder: '选题' | '创意' | '洗稿' | '图片';
+  folder: '选题' | '创意' | '洗稿' | '排版' | '图片';
   name: string;
   date: string;
   kind: LibKind;
@@ -647,7 +647,7 @@ export function importToPaiban(payload: { title?: string; content: string; sourc
 export async function exportHtmlToLib(name: string, htmlContent: string): Promise<void> {
   const fn = name.trim().replace(/\.html?$/i, '') + '.html';
   try {
-    const r = await api.exportLib({ folder: '洗稿', name: fn, kind: 'h', content: htmlContent });
+    const r = await api.exportLib({ folder: '排版', name: fn, kind: 'h', content: htmlContent });
     if (r.error) throw new Error(r.error);
     setLib(r.files);
   } catch (error) {

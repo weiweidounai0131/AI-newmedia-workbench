@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useApp, setView, toggleTheme, toggleSidebar, loadHotRanks, setLib, setSettings } from './store/appStore';
 import { Icon } from './icons';
 import { api } from './api/client';
-import { ActivePill, PageTransition } from './motion';
+import { ActivePill, PageTransition, TechSplash, shouldShowDailySplash } from './motion';
 import Home from './views/Home';
 import Xuanti from './views/Xuanti';
 import Chuangyi from './views/Chuangyi';
@@ -76,11 +76,23 @@ export default function App() {
   const theme = useApp((s) => s.theme);
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const toast = useToastMsg();
+  const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowDailySplash());
+  const [splashKey, setSplashKey] = useState(0);
   const [connection, setConnection] = useState<{ system: 'checking' | 'online' | 'offline'; douyin: boolean | null; xhs: boolean | null }>({
     system: 'checking',
     douyin: null,
     xhs: null,
   });
+
+  // 支持从设置页随时手动重播开屏动画
+  useEffect(() => {
+    const onReplay = () => {
+      setSplashKey((k) => k + 1);
+      setShowSplash(true);
+    };
+    window.addEventListener('nmw:replay-splash', onReplay);
+    return () => window.removeEventListener('nmw:replay-splash', onReplay);
+  }, []);
 
   useEffect(() => {
     const el = document.documentElement;
@@ -311,6 +323,10 @@ export default function App() {
           </PageTransition>
         </main>
       </div>
+
+      {showSplash && (
+        <TechSplash key={splashKey} onDone={() => setShowSplash(false)} />
+      )}
     </div>
   );
 }
