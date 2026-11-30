@@ -6,7 +6,7 @@
 
 <p><strong>轻量级跨平台新媒体内容生产原生桌面工作台（Rust + Tauri 2）</strong></p>
 
-<p>覆盖 <strong>热点选题 → 借势创意 → 爆款洗稿 → 提示词工程 → 多协议 AI 出图 → 本地素材库</strong> 全链路内容流水线</p>
+<p>覆盖 <strong>营销日历 → 热点选题 → 借势创意 → 爆款洗稿 → 提示词工程 → 多协议 AI 出图 → 新媒体排版 → 本地素材库</strong> 全链路内容流水线</p>
 
 <p>
   <a href="https://github.com/weiweidounai0131/AI-newmedia-workbench/releases/latest">
@@ -22,7 +22,7 @@
 <p>
   <a href="#-界面预览">🖼️ 界面预览</a> •
   <a href="#-核心功能一览">✨ 核心功能</a> •
-  <a href="#-v20-原生架构进化">⚡ 架构对比</a> •
+  <a href="#-v20--v30-原生架构进化">⚡ 架构对比</a> •
   <a href="#-下载与安装">⬇️ 下载安装</a> •
   <a href="#-本地开发与构建">🛠️ 本地开发</a> •
   <a href="#-上游项目与开源致谢">🙏 上游致谢</a>
@@ -43,14 +43,14 @@
 
 ## ✨ 项目简介
 
-**AI新媒体工作台** 面向个人自媒体创作者与内容运营团队，将日常最耗时的分散操作——刷四平台热榜、主动搜索对标内容、提取无水印视频/图文、拆解口播结构、流式洗稿改写、拆分生图提示词、AI 出图与本地文件归档——整合进一个极简、冷启动毫秒级的跨平台原生桌面应用。
+**AI新媒体工作台** 面向个人自媒体创作者与内容运营团队，将日常最耗时的分散操作——追踪全年营销日历、刷四平台热榜、主动搜索对标内容、提取无水印视频/图文、拆解口播结构、流式洗稿改写、拆分生图提示词、AI 出图、公众号主题排版与本地文件归档——整合进一个极简、冷启动毫秒级的跨平台原生桌面应用。
 
-自 **v2.0** 起，项目全面升级为 **Rust + Tauri 2 原生桌面架构**，彻底移除 Electron、Express、Python 虚拟环境、Playwright 与外部第三方依赖窗口：
+自 **v2.0** 升级为 **Rust + Tauri 2 原生桌面架构**，并在 **v3.0** 新增 **新媒体排版**、**营销日历**、**本机 Codex / Claude CLI 自动探测**、**首次启动环境与目录向导** 及 **全局三按钮更新弹窗**：
 
-- **极致轻量化**：macOS Apple Silicon 安装包仅 **6.5 MB**，Windows x64 安装包仅 **4.4 MB**（较 v1.x 瘦身 **99%+**）。
+- **极致轻量化**：macOS Apple Silicon 安装包约 **6–9 MB**，Windows x64 安装包约 **4–5 MB**（较 v1.x 瘦身 **99%+**）。
 - **零外部运行时**：无需安装 Python 或 Playwright，自动静默复用本机 Chrome / Edge 浏览器内核。
-- **全协议多模型自由切换**：文字、视觉识别、生图四大能力槽位独立配置，全面支持 `OpenAI Chat Completions`、`OpenAI Responses`、`Anthropic Messages` 与 `Google Gemini` 协议，并支持自动发现本机 `Codex CLI` 登录态。
-- **隐私与密钥本地掌控**：所有素材落盘在你指定的本地目录，API 密钥经本地 `0600` 权限 `scrypt + AES-256-GCM`（macOS）/ 系统凭据管理器（Windows）加密保存，明文永不进入前端。
+- **全协议多模型自由切换**：文字、视觉识别、生图四大能力槽位独立配置，全面支持 `OpenAI Chat Completions`、`OpenAI Responses`、`Anthropic Messages` 与 `Google Gemini` 协议，并自动探测本机 `Codex CLI` 与 `Claude CLI`（默认未验证，手动实时探活后启用）。
+- **隐私与密钥本地掌控**：所有素材落盘在你指定的本地目录（`选题 / 创意 / 洗稿 / 排版 / 图片`），API 密钥经本地 `0600` 权限 `scrypt + AES-256-GCM`（macOS）/ 系统凭据管理器（Windows）加密保存，明文永不进入前端。
 
 > 原 v0.1.x Electron 版本完整源码仍保留归档于 [`v1-electron`](https://github.com/weiweidounai0131/AI-newmedia-workbench/tree/v1-electron) 分支。
 
@@ -73,42 +73,55 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/03-xuanti.png" alt="选题中心：四平台实时热榜" />
+      <img src="./docs/screenshots/03-rili.png" alt="营销日历：节点倒计时与行业筛选" />
       <br />
-      <sub><strong>选题中心 · 四平台实时热榜与主动搜索</strong><br />抖音 / 小红书 / 微博 / 知乎整点缓存、双源容灾、一键采集与 Excel 导出</sub>
+      <sub><strong>营销日历 · 全年热点节点倒计时</strong><br />覆盖 2026–2028 公历与农历重点节点，支持节日搜索、12 行业标签与时间范围筛选</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/04-xigao.png" alt="洗稿改写工作区" />
+      <img src="./docs/screenshots/04-paiban.png" alt="新媒体排版：38 套公众号主题与实时预览" />
       <br />
-      <sub><strong>洗稿工作台 · 无水印链接解析与 SSE 流式改写</strong><br />支持抖音视频抽帧识别、小红书图文解析与原稿直贴，一键导出 Word</sub>
+      <sub><strong>新媒体排版 · 38 套公众号主题与原生富文本复制</strong><br />内置 14+ 语义容器、AI 智能排版、微信风编辑工具栏与原生 HTML/RTFD 剪贴板</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/05-sucai.png" alt="本地素材库统计概览" />
+      <img src="./docs/screenshots/05-xuanti.png" alt="选题中心：四平台实时热榜" />
       <br />
-      <sub><strong>本地素材库 · 实时磁盘同步与统计概览</strong><br />四大板块分类统计、今日增量追踪、原生预览与访达/资源管理器直达</sub>
+      <sub><strong>选题中心 · 四平台实时热榜与主动搜索</strong><br />抖音 / 小红书 / 微博 / 知乎整点缓存、双源容灾、一键采集与 Excel 导出</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/06-settings.png" alt="AI 模型设置与本机运行环境" />
+      <img src="./docs/screenshots/06-xigao.png" alt="洗稿改写工作区" />
       <br />
-      <sub><strong>设置中心 · 四能力多协议模型与环境自检</strong><br />内置 DeepSeek / 智谱 / 通义千问 / SudoCode，支持自定义中转与三源热更新</sub>
+      <sub><strong>洗稿工作台 · 无水印链接解析与 SSE 流式改写</strong><br />支持抖音视频抽帧识别、小红书图文解析与原稿直贴，一键导入排版或导出 Word</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/07-sucai.png" alt="本地素材库统计概览" />
+      <br />
+      <sub><strong>本地素材库 · 5 大分类磁盘同步与统计概览</strong><br />选题 / 创意 / 洗稿 / 排版 / 图片分类统计、今日增量追踪与本地文件直达</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/08-settings.png" alt="AI 模型设置与本机运行环境" />
+      <br />
+      <sub><strong>设置中心 · 四能力多协议模型与环境自检</strong><br />支持本机 Codex / Claude CLI 自动探测与实时验证、首次目录引导与三源弹窗热更新</sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## ⚡ v2.0 原生架构进化
+## ⚡ v2.0 → v3.0 原生架构进化
 
-| 对比维度 | v1.x（`v1-electron` 归档） | v2.0.2（当前 Rust + Tauri 2 原生版） |
+| 对比维度 | v1.x（`v1-electron` 归档） | v3.0.0（当前 Rust + Tauri 2 原生版） |
 | :--- | :--- | :--- |
-| **安装包体积** | ~1.32 GB（386 MB 应用 + 876 MB Python 环境） | **macOS 6.5 MB / Windows 4.4 MB**（直降 99%+） |
+| **安装包体积** | ~1.32 GB（386 MB 应用 + 876 MB Python 环境） | **macOS ~6–9 MB / Windows ~4–5 MB**（直降 99%+） |
 | **外部运行时依赖** | 需捆绑 Python / Playwright / 第三方桌面工具 | **零 Python、零 Playwright**，自动静默复用本机 Chrome / Edge |
-| **交互与 AI 响应** | 一次性等待整段返回 | **全站统一 SSE 真流式输出** + `motion/react` 弹簧物理动效 |
+| **交互与 AI 响应** | 一次性等待整段返回 | **全站统一 SSE 真流式输出** + `motion/react` 弹簧物理动效 + 丝滑可折叠侧边栏 |
 | **视频 / 图文解析** | 依赖外部工具子进程与 iframe 窗口 | **纯 Rust 原生四级解析下载器**（`a_bogus` + CDP）+ FFmpeg 关键帧提取 |
-| **密钥与安全存储** | 明文或易触发系统重复弹窗 | **macOS `0600` 本地派生 `AES-256-GCM`（彻底告别更新弹钥匙串密码）** / Windows 凭据管理器 |
-| **自动更新机制** | 单源下载更新 | **Ed25519 签名校验 + 国内优先三源容灾**（阿里云 OSS → Cloudflare R2 → GitHub Releases） |
+| **公众号排版与日历** | 无 | **38 套精选主题 + 原生富文本剪贴板「复制到公众号」+ 2026–2028 营销日历** |
+| **密钥与安全存储** | 明文或易触发系统重复弹窗 | **macOS `0600` 本地派生 `AES-256-GCM`** / Windows 凭据管理器 |
+| **自动更新机制** | 单源静默提示 | **Ed25519 签名校验 + 三源容灾 + 全局更新内容弹窗（不再提醒 / 稍后 / 立即更新）** |
 
 ---
 
@@ -138,22 +151,31 @@
 - **全面放开生图协议**：支持原生 `/images/generations` & `/images/edits`（参考图重绘）、自动兜底 `/chat/completions` 对话式生图、`OpenAI Responses`、`Anthropic Messages` 及 `Google Gemini` 原生生图接口。
 - **Codex CLI 无感集成**：自动检测本机已登录的 OpenAI Codex CLI 订阅状态，支持隔离式极速出图。
 
-### 6. 本地素材库（实体文件同步 + 统计概览）
-- **数据主权完全归你**：按 `选题 / 创意 / 洗稿 / 图片` 四大目录实时扫描你指定的本地文件夹，无云端锁定。
-- **统计概览首页**：直观呈现素材总量、今日新增数、磁盘占用空间与近期产出记录，支持应用内图片预览及一键在访达 / 资源管理器中定位。
+### 6. 新媒体排版（38 套公众号主题 + AI 智能排版 + 原生富文本剪贴板）
+- **38 套精选主题与 14+ 语义容器**：覆盖科技干货、编辑杂志、暖光卡片、纸墨质感等风格，支持提醒框、引言、时间轴、对比卡片等丰富版式与手机/宽屏/暗夜实时预览。
+- **AI 智能排版与微信风工具栏**：支持严谨保真 / 轻润色 / AI 自由设计模式，配备字体字号、加粗/斜体/下划线/删除线、文字颜色、高亮荧光笔、语义容器弹窗与素材库一键插图。
+- **原生系统富文本剪贴板**：点击「复制到公众号」通过 Rust 写入系统原生 HTML / RTFD（内嵌配图），粘贴至微信公众号编辑器、备忘录或 Word 完整保留样式与图片。
+
+### 7. 营销日历（全年重点节点倒计时）
+- 位于侧边栏首页下方，覆盖 **2026–2028 年**公历与农历营销节点，顶部实时展示下一个节点倒计时与预热筹备提醒。
+- 支持节日关键词搜索、12 大行业标签及 `30 天内 / 90 天内 / 一年内 / 全部` 时间范围筛选。
+
+### 8. 本地素材库（5 大分类实体文件同步 + 统计概览）
+- **数据主权完全归你**：按 `选题 / 创意 / 洗稿 / 排版 / 图片` 五大目录实时扫描你指定的本地文件夹，无云端锁定。
+- **统计概览首页**：直观呈现素材总量、今日新增数、磁盘占用空间与近期产出记录，支持应用内图片/HTML 预览及一键在访达 / 资源管理器中定位。
 
 ---
 
 ## 🧠 AI 能力与多协议支持矩阵
 
-工作台将模型拆分为四个独立能力槽位，均支持自定义供应商、自定义 Base URL、自动拉取远端模型列表与独立连通性验证：
+工作台将模型拆分为四个独立能力槽位，均支持自定义供应商、自定义 Base URL、自动拉取远端模型列表与独立连通性验证；若本机安装了 `Codex CLI` 或 `Claude CLI`，系统会自动列出（默认未验证，需手动点击验证通过后启用）：
 
-| 能力槽位 | 默认预置供应商（均默认未填 Key） | OpenAI Chat Completions | OpenAI Responses | Anthropic Messages | Google Gemini | 本机 Codex CLI |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **文字改写** | DeepSeek / 智谱 / 通义千问 | ✅ | ✅ | ✅ | — | — |
-| **图片识别** | 智谱 / 通义千问 / DeepSeek | ✅ | ✅ | ✅ | — | — |
-| **视频识别** | 通义千问 / 智谱 / DeepSeek | ✅ | ✅ | ✅ | — | — |
-| **图片生成** | SudoCode（支持任意兼容接口） | ✅（含对话生图兜底） | ✅ | ✅ | ✅ | ✅ |
+| 能力槽位 | OpenAI Chat Completions | OpenAI Responses | Anthropic Messages | Google Gemini | 本机 Codex CLI | 本机 Claude CLI |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **文字改写** | ✅ | ✅ | ✅ | — | ✅ | ✅ |
+| **图片识别** | ✅ | ✅ | ✅ | — | ✅ | ✅ |
+| **视频识别** | ✅ | ✅ | ✅ | — | ✅ | ✅ |
+| **图片生成** | ✅（含对话生图兜底） | ✅ | ✅ | ✅ | ✅ | — |
 
 > **智能网络代理分流**：抖音 / 小红书抓取与媒体下载强制国内直连；远端 AI 模型请求自动识别系统代理；本机回环网关（`127.0.0.1` / `localhost`）自动免代理直连。
 
@@ -163,10 +185,10 @@
 
 前往 [**GitHub Releases**](https://github.com/weiweidounai0131/AI-newmedia-workbench/releases/latest) 获取最新双平台正式安装包（安装后即可通过内置三源自动更新通道一键热更新）：
 
-| 平台 | 安装包文件 | 体积 | 说明 |
-| :--- | :--- | :---: | :--- |
-| **macOS (Apple Silicon)** | `AI-newmedia-workbench_2.0.2_aarch64.dmg` | ~6.5 MB | 镜像内附可视化首次安装指引 |
-| **Windows (x64)** | `AI-newmedia-workbench_2.0.2_x64-setup.exe` | ~4.4 MB | NSIS 标准安装向导，支持自定义路径 |
+| 平台 | 安装包文件 | 说明 |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon)** | `AI-newmedia-workbench_3.0.0_aarch64.dmg` | 镜像内附可视化首次安装指引 |
+| **Windows (x64)** | `AI-newmedia-workbench_3.0.0_x64-setup.exe` | NSIS 标准安装向导，支持自定义路径 |
 
 ### 安装注意事项
 1. **macOS 首次打开提示「无法验证开发者」**：因个人开源项目未购买 Apple Developer 年费公证证书，请将应用拖入「应用程序」后，在终端执行一次：
@@ -212,8 +234,9 @@ npm run tauri:build
 ```text
 .
 ├── src/                        # React 18 + TypeScript + HeroUI 前端
-│   ├── views/                  # Home / Xuanti / Chuangyi / Xigao / Tishici / Chutu / Sucai / Settings
-│   ├── motion/                 # Motion 弹簧动效原语 & MagneticFilings 磁感微指针矩阵
+│   ├── views/                  # Home / Rili / Xuanti / Chuangyi / Xigao / Tishici / Chutu / Paiban / Sucai / Settings
+│   ├── components/             # FirstRunWizard 首次引导 / UpdateModal 全局三按钮更新弹窗 / AiStreamBox
+│   ├── motion/                 # Motion 弹簧动效原语、TechSplash 每日开屏 & MagneticFilings 磁感微指针矩阵
 │   ├── store/appStore.ts       # 跨视图轻量状态总线（useSyncExternalStore）
 │   └── api/                    # Tauri IPC 调用封装与事件监听
 ├── src-tauri/src/              # Rust 原生后端内核
@@ -241,6 +264,7 @@ npm run tauri:build
 | **FFmpeg** | [`FFmpeg/FFmpeg`](https://github.com/FFmpeg/FFmpeg) | 承担抖音无水印视频的本地轻量化关键帧抽取，驱动视觉大模型进行口播与画面还原 |
 | **OpenAI Codex CLI** | [`openai/codex`](https://github.com/openai/codex) | 支持自动发现本机 Codex CLI 登录态，为图片生成模块提供可选的隔离订阅生图通道 |
 | **xiaohu-wechat-format** | [`xiaohuailabs/xiaohu-wechat-format`](https://github.com/xiaohuailabs/xiaohu-wechat-format) | 新媒体排版模块收录其 38 套精选主题 JSON（MIT）并参考其语义容器（`:::` / Callout）与微信兼容内联 HTML 渲染规范，以纯 TypeScript 零 Python 方式原生重构集成 |
+| **Moment Calendar** | [`Sherman-shop/moment-calendar`](https://github.com/Sherman-shop/moment-calendar) | 营销日历模块参考其开源节日节点数据与倒计时筛选交互（MIT），扩展 2026–2028 年公历与农历节点并重构为工作台统一视觉体系 |
 
 ### 桌面框架、前端界面与动效
 
