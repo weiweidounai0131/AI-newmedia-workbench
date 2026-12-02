@@ -11,14 +11,17 @@ pub enum CapId {
     VisionVideo,
     #[serde(rename = "image")]
     Image,
+    #[serde(rename = "videoGen")]
+    VideoGen,
 }
 
 impl CapId {
-    pub const ALL: [CapId; 4] = [
+    pub const ALL: [CapId; 5] = [
         CapId::Text,
         CapId::VisionImg,
         CapId::VisionVideo,
         CapId::Image,
+        CapId::VideoGen,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -27,6 +30,7 @@ impl CapId {
             CapId::VisionImg => "visionImg",
             CapId::VisionVideo => "visionVideo",
             CapId::Image => "image",
+            CapId::VideoGen => "videoGen",
         }
     }
 
@@ -36,6 +40,7 @@ impl CapId {
             CapId::VisionImg => "图文识别",
             CapId::VisionVideo => "视频识别",
             CapId::Image => "出图",
+            CapId::VideoGen => "视频生成",
         }
     }
 
@@ -45,6 +50,7 @@ impl CapId {
             CapId::VisionImg => "zhipu",
             CapId::VisionVideo => "qwen",
             CapId::Image => "sudocode",
+            CapId::VideoGen => "volcengine",
         }
     }
 
@@ -54,6 +60,7 @@ impl CapId {
             CapId::VisionImg => "glm-4v-flash",
             CapId::VisionVideo => "qwen-vl-max",
             CapId::Image => "gpt-image-2",
+            CapId::VideoGen => "doubao-seedance-1-5-pro-251215",
         }
     }
 }
@@ -68,17 +75,27 @@ pub enum ProviderProtocol {
     AnthropicMessages,
     #[serde(rename = "gemini-native")]
     GeminiNative,
+    #[serde(rename = "volcengine-ark-video")]
+    VolcengineArkVideo,
+    #[serde(rename = "orbis-video-tasks")]
+    OrbisVideoTasks,
+    #[serde(rename = "openai-video-generations")]
+    OpenaiVideoGenerations,
 }
 
 impl ProviderProtocol {
     pub fn supports_cap(&self, cap: CapId) -> bool {
         match self {
-            // 三大通用协议全面放开给文字 / 图片识别 / 视频识别 / 图片生成全部 4 个能力槽位
+            // 三大通用协议全面放开给文字 / 图片识别 / 视频识别 / 图片生成 4 个能力槽位
             ProviderProtocol::OpenaiChatCompletions
             | ProviderProtocol::OpenaiResponses
-            | ProviderProtocol::AnthropicMessages => true,
+            | ProviderProtocol::AnthropicMessages => cap != CapId::VideoGen,
             // Google Gemini 原生 generateContent 生图协议专供图片生成槽位
             ProviderProtocol::GeminiNative => cap == CapId::Image,
+            // 火山方舟 Seedance / Orbis AI / 通用即梦视频中转协议专供视频生成槽位
+            ProviderProtocol::VolcengineArkVideo
+            | ProviderProtocol::OrbisVideoTasks
+            | ProviderProtocol::OpenaiVideoGenerations => cap == CapId::VideoGen,
         }
     }
 }
@@ -188,6 +205,50 @@ pub fn builtin_providers() -> Vec<ProviderRecord> {
             }],
             builtin: true,
             revision: 1,
+            scope_cap: None,
+        },
+        ProviderRecord {
+            id: "volcengine".into(),
+            label: "火山方舟（Seedance）".into(),
+            portal: Some("https://console.volcengine.com/ark".into()),
+            key_id: "volcengine".into(),
+            base_url: "https://ark.cn-beijing.volces.com/api/v3".into(),
+            protocol: ProviderProtocol::VolcengineArkVideo,
+            models: vec![
+                ProviderModel {
+                    id: "doubao-seedance-1-5-pro-251215".into(),
+                    label: Some("Seedance 1.5 Pro".into()),
+                    capabilities: vec![CapId::VideoGen],
+                },
+                ProviderModel {
+                    id: "doubao-seedance-2-0-260128".into(),
+                    label: Some("Seedance 2.0（音画同步）".into()),
+                    capabilities: vec![CapId::VideoGen],
+                },
+                ProviderModel {
+                    id: "doubao-seedance-1-0-pro-250528".into(),
+                    label: Some("Seedance 1.0 Pro".into()),
+                    capabilities: vec![CapId::VideoGen],
+                },
+            ],
+            builtin: true,
+            revision: 1,
+            scope_cap: None,
+        },
+        ProviderRecord {
+            id: "orbis".into(),
+            label: "Orbis AI（Wan 3.0 视频中转）".into(),
+            portal: Some("https://orbiorbi.com/docs/async-tasks/".into()),
+            key_id: "orbis".into(),
+            base_url: "https://api.orbiorbi.com/v1".into(),
+            protocol: ProviderProtocol::OrbisVideoTasks,
+            models: vec![ProviderModel {
+                id: "wan-3.0".into(),
+                label: Some("Wan 3.0（Orbis）".into()),
+                capabilities: vec![CapId::VideoGen],
+            }],
+            builtin: true,
+            revision: 2,
             scope_cap: None,
         },
     ]

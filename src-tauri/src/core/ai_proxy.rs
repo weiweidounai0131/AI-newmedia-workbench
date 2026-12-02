@@ -1,14 +1,17 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::Utc;
+use once_cell::sync::Lazy;
 use reqwest::multipart::{Form, Part};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 use crate::core::caps::{validate_base_url, CapId, ProviderProtocol};
+use crate::core::logger;
 use crate::core::settings::{self, ProviderRequestSnapshot};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -454,6 +457,11 @@ async fn call_text_with_snapshot(
         ProviderProtocol::GeminiNative => {
             return Err("Google Gemini 原生协议仅用于图片生成槽位".into());
         }
+        ProviderProtocol::VolcengineArkVideo
+        | ProviderProtocol::OrbisVideoTasks
+        | ProviderProtocol::OpenaiVideoGenerations => {
+            return Err("视频生成协议仅用于视频生成槽位".into());
+        }
     }
     .map_err(|e| format!("AI 请求失败，请检查网络或代理设置：{e}"))?;
 
@@ -472,7 +480,10 @@ async fn call_text_with_snapshot(
         ProviderProtocol::OpenaiChatCompletions => extract_chat_text(&body),
         ProviderProtocol::OpenaiResponses => extract_responses_text(&body),
         ProviderProtocol::AnthropicMessages => extract_anthropic_text(&body),
-        ProviderProtocol::GeminiNative => String::new(),
+        ProviderProtocol::GeminiNative
+        | ProviderProtocol::VolcengineArkVideo
+        | ProviderProtocol::OrbisVideoTasks
+        | ProviderProtocol::OpenaiVideoGenerations => String::new(),
     };
     if text.trim().is_empty() {
         return Err("上游返回空内容".into());
@@ -617,7 +628,10 @@ fn parse_sse_frame(protocol: ProviderProtocol, data_str: &str) -> SseFrameOutcom
                 }
             }
         }
-        ProviderProtocol::GeminiNative => SseFrameOutcome {
+        ProviderProtocol::GeminiNative
+        | ProviderProtocol::VolcengineArkVideo
+        | ProviderProtocol::OrbisVideoTasks
+        | ProviderProtocol::OpenaiVideoGenerations => SseFrameOutcome {
             delta: None,
             stream_done: false,
             finish_signaled: false,
@@ -744,6 +758,11 @@ pub async fn generate_text_stream(
         ProviderProtocol::GeminiNative => {
             return Err("Google Gemini 原生协议仅用于图片生成槽位".into());
         }
+        ProviderProtocol::VolcengineArkVideo
+        | ProviderProtocol::OrbisVideoTasks
+        | ProviderProtocol::OpenaiVideoGenerations => {
+            return Err("视频生成协议仅用于视频生成槽位".into());
+        }
     }
     .map_err(|e| format!("AI 流式请求失败，请检查网络或代理设置：{e}"))?;
 
@@ -771,7 +790,10 @@ pub async fn generate_text_stream(
             ProviderProtocol::OpenaiChatCompletions => extract_chat_text(&body),
             ProviderProtocol::OpenaiResponses => extract_responses_text(&body),
             ProviderProtocol::AnthropicMessages => extract_anthropic_text(&body),
-            ProviderProtocol::GeminiNative => String::new(),
+            ProviderProtocol::GeminiNative
+            | ProviderProtocol::VolcengineArkVideo
+            | ProviderProtocol::OrbisVideoTasks
+            | ProviderProtocol::OpenaiVideoGenerations => String::new(),
         };
         if text.trim().is_empty() {
             return Err("上游返回空内容".into());
@@ -919,7 +941,10 @@ pub async fn generate_text_stream(
                 ProviderProtocol::OpenaiChatCompletions => extract_chat_text(&body),
                 ProviderProtocol::OpenaiResponses => extract_responses_text(&body),
                 ProviderProtocol::AnthropicMessages => extract_anthropic_text(&body),
-                ProviderProtocol::GeminiNative => String::new(),
+                ProviderProtocol::GeminiNative
+                | ProviderProtocol::VolcengineArkVideo
+                | ProviderProtocol::OrbisVideoTasks
+                | ProviderProtocol::OpenaiVideoGenerations => String::new(),
             };
         }
     }
@@ -970,9 +995,9 @@ pub async fn recognize_media(
 ) -> Result<TextResult, String> {
     let snapshot = settings::resolve_request(cap, None)?;
     let prompt_text = if cap == CapId::VisionVideo {
-        "以下是一段短视频按时间均匀抽取的关键画面帧。请结合画面内容、字幕文字与场景变化，完整还原该视频的核心口播观点、步骤要点与结构，输出清晰完整的中文稿件供后续洗稿改写。"
+        "以下是一段短视频按时间均匀抽取的关键画面帧。请作为资深短视频导演兼编剧，系统拆解并输出：\n1. 【视频视觉风格与资产盘点】：整体色调/光影/画质风格、核心人物特征与着装、主要场景环境与关键道具。\n2. 【节奏与结构概览】：开头钩子、中段推进与结尾转化。\n3. 【逐镜头画面与口播还原】：按时间顺序逐镜头列出画面内容、景别/运镜特点、屏幕字幕及推测口播要点。\n请使用清晰完整的中文输出，方便后续改写为专业分镜脚本或在画布中复刻风格。"
     } else {
-        "请忠实识别并提取上述素材中的全部关键信息、画面要点与可读文字，输出清晰完整的中文稿件供后续改写。"
+        "请忠实识别并提取上述素材中的全部关键信息、画面要点、视觉风格与可读文字，输出清晰完整的中文内容供后续借势或改写。"
     };
     if snapshot.provider.id == settings::CODEX_CLI_PROVIDER_ID {
         let text = run_codex_cli(system, prompt_text, parts, 180).await?;
@@ -1104,6 +1129,11 @@ pub async fn recognize_media(
         ProviderProtocol::GeminiNative => {
             return Err("Google Gemini 原生协议仅用于图片生成槽位".into());
         }
+        ProviderProtocol::VolcengineArkVideo
+        | ProviderProtocol::OrbisVideoTasks
+        | ProviderProtocol::OpenaiVideoGenerations => {
+            return Err("视频生成协议仅用于视频生成槽位".into());
+        }
     }
     .map_err(|e| {
         crate::core::logger::error("ai_proxy", format!("recognize_media transport error: {e}"));
@@ -1121,7 +1151,10 @@ pub async fn recognize_media(
         ProviderProtocol::OpenaiChatCompletions => extract_chat_text(&body),
         ProviderProtocol::OpenaiResponses => extract_responses_text(&body),
         ProviderProtocol::AnthropicMessages => extract_anthropic_text(&body),
-        ProviderProtocol::GeminiNative => String::new(),
+        ProviderProtocol::GeminiNative
+        | ProviderProtocol::VolcengineArkVideo
+        | ProviderProtocol::OrbisVideoTasks
+        | ProviderProtocol::OpenaiVideoGenerations => String::new(),
     };
     if text.trim().is_empty() {
         return Err("多模态识别返回空内容".into());
@@ -1514,6 +1547,11 @@ pub async fn generate_image(
                 used_edit,
                 provider: "api".to_string(),
             })
+        }
+        ProviderProtocol::VolcengineArkVideo
+        | ProviderProtocol::OrbisVideoTasks
+        | ProviderProtocol::OpenaiVideoGenerations => {
+            Err("当前协议仅用于视频生成槽位，请在「图片生成」槽位选择图像协议".into())
         }
     }
 }
@@ -2235,6 +2273,82 @@ pub async fn verify_capability(
         return Ok("Claude CLI（本机订阅）".to_string());
     }
     match cap {
+        CapId::VideoGen => {
+            // 视频生成槽位避免触发高额计费：火山方舟探测任务列表接口，Orbis 探测 /v1/tasks 鉴权，通用中转探测 /models
+            if snapshot.provider.protocol == ProviderProtocol::VolcengineArkVideo {
+                let tasks_url = volcengine_ark_tasks_url(&snapshot.provider.base_url);
+                let probe_url = format!("{tasks_url}?page_size=1");
+                let client = build_http_client_for(&snapshot.provider.base_url, 20)?;
+                let resp = client
+                    .get(&probe_url)
+                    .bearer_auth(&snapshot.api_key)
+                    .send()
+                    .await
+                    .map_err(|e| format!("火山方舟视频接口连通性检测失败：{e}"))?;
+                let code = resp.status().as_u16();
+                if code == 401 || code == 403 {
+                    return Err(log_and_map_http_error(
+                        resp,
+                        Some(CapId::VideoGen),
+                        &snapshot.model,
+                        snapshot.provider.protocol,
+                    )
+                    .await);
+                }
+                if !resp.status().is_success() && code != 400 && code != 404 {
+                    return Err(log_and_map_http_error(
+                        resp,
+                        Some(CapId::VideoGen),
+                        &snapshot.model,
+                        snapshot.provider.protocol,
+                    )
+                    .await);
+                }
+            } else if snapshot.provider.protocol == ProviderProtocol::OrbisVideoTasks {
+                // Orbis 轻量探测：查询不存在任务 ID，仅拦截 401/403 鉴权错误，404/400 说明线路和 Key 已通过鉴权且不计费
+                let tasks_url = orbis_tasks_url(&snapshot.provider.base_url);
+                let probe_url = format!("{}/probe_auth_check", tasks_url.trim_end_matches('/'));
+                let client = build_http_client_for(&snapshot.provider.base_url, 20)?;
+                let resp = client
+                    .get(&probe_url)
+                    .bearer_auth(&snapshot.api_key)
+                    .send()
+                    .await
+                    .map_err(|e| format!("Orbis AI 接口连通性检测失败：{e}"))?;
+                let code = resp.status().as_u16();
+                if code == 401 || code == 403 {
+                    return Err(log_and_map_http_error(
+                        resp,
+                        Some(CapId::VideoGen),
+                        &snapshot.model,
+                        snapshot.provider.protocol,
+                    )
+                    .await);
+                }
+                if code >= 500 {
+                    return Err(log_and_map_http_error(
+                        resp,
+                        Some(CapId::VideoGen),
+                        &snapshot.model,
+                        snapshot.provider.protocol,
+                    )
+                    .await);
+                }
+            } else {
+                let list = fetch_provider_models(
+                    Some(&snapshot.provider.id),
+                    Some(&snapshot.provider.base_url),
+                    Some(snapshot.provider.protocol),
+                    Some(&snapshot.api_key),
+                )
+                .await;
+                if let Err(e) = list {
+                    if !e.contains("模型列表为空") {
+                        return Err(e);
+                    }
+                }
+            }
+        }
         CapId::Image => {
             // 出图槽位避免消耗生图费用：以 GET /models 核验鉴权与通道可达性
             let list = fetch_provider_models(
@@ -2331,4 +2445,835 @@ pub async fn chutu_providers_status() -> ChutuProvidersStatus {
             version: None,
         },
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 视频生成异步引擎（原生支持火山方舟 Seedance + 即梦 / 通用视频中转）
+// ═══════════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoGenRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub first_frame_image: Option<String>, // data:image/...;base64,... 或 https://...
+    #[serde(default)]
+    pub last_frame_image: Option<String>,
+    #[serde(default)]
+    pub aspect_ratio: Option<String>, // "16:9" | "9:16" | "1:1" | "4:3" | "3:4"
+    #[serde(default)]
+    pub duration: Option<u32>, // 2..=30（如 Wan 3.0 支持 2~30s）
+    #[serde(default)]
+    pub resolution: Option<String>, // "480p" | "720p" | "1080p"
+    #[serde(default)]
+    pub generate_audio: Option<bool>,
+    #[serde(default)]
+    pub reference_urls: Vec<String>, // 手填的公网参考图 URL
+    #[serde(default)]
+    pub reference_images: Vec<String>, // 画布自动汇聚的全部参考图（首帧图 + 关联数字资产图，支持 data:image/... 或 http(s)://）
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoStartResult {
+    pub task_id: String,
+    pub model: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoTaskStatus {
+    pub task_id: String,
+    pub status: String, // "queued" | "running" | "succeeded" | "failed"
+    pub progress: u8,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct VideoTaskEntry {
+    remote_id: String,
+    poll_url: String,
+    base_url: String,
+    api_key: String,
+    protocol: ProviderProtocol,
+    model: String,
+    immediate_url: Option<String>,
+}
+
+static VIDEO_TASKS: Lazy<Mutex<HashMap<String, VideoTaskEntry>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+/// 公网临时直链内存缓存（同一张数字资产定妆图在 90 分钟内被多个分镜复用时秒级命中，免重复上传）
+static TEMP_IMAGE_URL_CACHE: Lazy<Mutex<HashMap<String, (String, std::time::Instant)>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn fingerprint_data_url(data_url: &str) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    data_url.len().hash(&mut h);
+    data_url.hash(&mut h);
+    format!("{:016x}_{}", h.finish(), data_url.len())
+}
+
+fn decode_image_data_url(data_url: &str) -> Result<(Vec<u8>, String, String), String> {
+    let trimmed = data_url.trim();
+    let rest = trimmed
+        .strip_prefix("data:")
+        .ok_or_else(|| "参考图不是合法的 data:image URL".to_string())?;
+    let (meta, b64) = rest
+        .split_once(',')
+        .ok_or_else(|| "参考图 data URL 缺少 base64 分隔符".to_string())?;
+    let mime = meta
+        .split(';')
+        .next()
+        .unwrap_or("image/png")
+        .trim()
+        .to_lowercase();
+    let ext = match mime.as_str() {
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "png",
+    };
+    let clean_b64: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(clean_b64.as_bytes())
+        .map_err(|e| format!("参考图 base64 解码失败：{e}"))?;
+    if bytes.is_empty() {
+        return Err("参考图解码后为空".into());
+    }
+    Ok((bytes, mime, ext.to_string()))
+}
+
+/// 当单张 PNG 体积超过 1.2MB 时，使用本机 FFmpeg 无痛转为高画质 JPEG（约 180~350KB），大幅加速临时直链上传与上游下载
+async fn maybe_compress_image_for_upload(
+    bytes: Vec<u8>,
+    mime: String,
+    ext: String,
+) -> (Vec<u8>, String, String) {
+    if bytes.len() <= 1_200_000 || ext == "jpg" {
+        return (bytes, mime, ext);
+    }
+    let Some(ffmpeg) = crate::downloader::source_store::find_ffmpeg_path() else {
+        return (bytes, mime, ext);
+    };
+    let tmp_dir = std::env::temp_dir().join(format!("nmw_ref_img_{}", uuid::Uuid::new_v4().simple()));
+    if std::fs::create_dir_all(&tmp_dir).is_err() {
+        return (bytes, mime, ext);
+    }
+    let in_path = tmp_dir.join(format!("in.{ext}"));
+    let out_path = tmp_dir.join("out.jpg");
+    let compressed = if std::fs::write(&in_path, &bytes).is_ok() {
+        let status = tokio::process::Command::new(&ffmpeg)
+            .arg("-y")
+            .arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-i")
+            .arg(&in_path)
+            .arg("-vf")
+            .arg("scale='min(1600,iw)':-2")
+            .arg("-q:v")
+            .arg("3")
+            .arg(&out_path)
+            .status()
+            .await;
+        match status {
+            Ok(s) if s.success() => std::fs::read(&out_path).ok().filter(|v| !v.is_empty()),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    if let Some(jpg_bytes) = compressed {
+        logger::info(
+            "video_ref_upload",
+            format!(
+                "compressed ref image {} -> {} bytes (jpg)",
+                bytes.len(),
+                jpg_bytes.len()
+            ),
+        );
+        (jpg_bytes, "image/jpeg".to_string(), "jpg".to_string())
+    } else {
+        (bytes, mime, ext)
+    }
+}
+
+async fn upload_bytes_to_uguu(bytes: &[u8], mime: &str, ext: &str) -> Result<String, String> {
+    let client = build_http_client_for("https://uguu.se/upload", 45)?;
+    let part = reqwest::multipart::Part::bytes(bytes.to_vec())
+        .file_name(format!("ref_{}.{ext}", &uuid::Uuid::new_v4().simple().to_string()[..8]))
+        .mime_str(mime)
+        .map_err(|e| format!("构造上传表单失败：{e}"))?;
+    let form = reqwest::multipart::Form::new().part("files[]", part);
+    let resp = client
+        .post("https://uguu.se/upload")
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| format!("uguu.se 上传失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("uguu.se 返回 HTTP {}", resp.status()));
+    }
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("uguu.se 响应解析失败：{e}"))?;
+    let url = body
+        .pointer("/files/0/url")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if url.starts_with("http://") || url.starts_with("https://") {
+        Ok(url.to_string())
+    } else {
+        Err(format!("uguu.se 未返回有效直链：{body}"))
+    }
+}
+
+async fn upload_bytes_to_pomf2(bytes: &[u8], mime: &str, ext: &str) -> Result<String, String> {
+    let client = build_http_client_for("https://pomf2.lain.la/upload.php", 45)?;
+    let part = reqwest::multipart::Part::bytes(bytes.to_vec())
+        .file_name(format!("ref_{}.{ext}", &uuid::Uuid::new_v4().simple().to_string()[..8]))
+        .mime_str(mime)
+        .map_err(|e| format!("构造备用上传表单失败：{e}"))?;
+    let form = reqwest::multipart::Form::new().part("files[]", part);
+    let resp = client
+        .post("https://pomf2.lain.la/upload.php")
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| format!("pomf2 上传失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("pomf2 返回 HTTP {}", resp.status()));
+    }
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("pomf2 响应解析失败：{e}"))?;
+    let url = body
+        .pointer("/files/0/url")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if url.starts_with("http://") || url.starts_with("https://") {
+        Ok(url.to_string())
+    } else {
+        Err(format!("pomf2 未返回有效直链：{body}"))
+    }
+}
+
+/// 将任意参考图（公网 URL 或本地 data:image/...;base64,...）统一解析为 Orbis 等云端接口可拉取的公网直链
+async fn resolve_public_image_url(input: &str) -> Result<String, String> {
+    let trimmed = input.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return Ok(trimmed.to_string());
+    }
+    if !trimmed.starts_with("data:") {
+        return Err("参考图格式不支持（仅支持画布图片或 http(s):// 公网链接）".into());
+    }
+    let fp = fingerprint_data_url(trimmed);
+    if let Ok(cache) = TEMP_IMAGE_URL_CACHE.lock() {
+        if let Some((cached_url, ts)) = cache.get(&fp) {
+            if ts.elapsed().as_secs() < 5400 {
+                logger::info("video_ref_upload", format!("cache hit fp={fp} url={cached_url}"));
+                return Ok(cached_url.clone());
+            }
+        }
+    }
+
+    let (raw_bytes, raw_mime, raw_ext) = decode_image_data_url(trimmed)?;
+    let (bytes, mime, ext) = maybe_compress_image_for_upload(raw_bytes, raw_mime, raw_ext).await;
+
+    let mut errs = Vec::new();
+    let uploaded = match upload_bytes_to_uguu(&bytes, &mime, &ext).await {
+        Ok(u) => {
+            logger::info("video_ref_upload", format!("uploaded via uguu.se bytes={} url={u}", bytes.len()));
+            Some(u)
+        }
+        Err(e) => {
+            logger::warn("video_ref_upload", format!("uguu.se failed: {e}; trying pomf2"));
+            errs.push(e);
+            match upload_bytes_to_pomf2(&bytes, &mime, &ext).await {
+                Ok(u) => {
+                    logger::info("video_ref_upload", format!("uploaded via pomf2 bytes={} url={u}", bytes.len()));
+                    Some(u)
+                }
+                Err(e2) => {
+                    logger::warn("video_ref_upload", format!("pomf2 failed: {e2}"));
+                    errs.push(e2);
+                    None
+                }
+            }
+        }
+    };
+
+    let url = uploaded.ok_or_else(|| {
+        format!(
+            "本地参考图自动上传公网临时直链失败（为避免丢失首帧图与数字资产已中止提交）：{}",
+            errs.join(" | ")
+        )
+    })?;
+    if let Ok(mut cache) = TEMP_IMAGE_URL_CACHE.lock() {
+        cache.insert(fp, (url.clone(), std::time::Instant::now()));
+    }
+    Ok(url)
+}
+
+fn volcengine_ark_tasks_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/contents/generations/tasks") {
+        return trimmed.to_string();
+    }
+    if trimmed.ends_with("/api/v3") || trimmed.ends_with("/api/v1") || trimmed.ends_with("/v1") || trimmed.ends_with("/v3") {
+        return format!("{trimmed}/contents/generations/tasks");
+    }
+    if trimmed.contains("volces.com") || trimmed.contains("bytepluses.com") {
+        return format!("{trimmed}/api/v3/contents/generations/tasks");
+    }
+    format!("{trimmed}/contents/generations/tasks")
+}
+
+fn orbis_tasks_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/tasks") {
+        return trimmed.to_string();
+    }
+    if trimmed.ends_with("/v1") || trimmed.ends_with("/api/v1") {
+        return format!("{trimmed}/tasks");
+    }
+    format!("{trimmed}/v1/tasks")
+}
+
+fn openai_video_candidate_urls(base_url: &str) -> Vec<String> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/videos/generations")
+        || trimmed.ends_with("/video/generations")
+        || trimmed.ends_with("/videos")
+        || trimmed.ends_with("/contents/generations/tasks")
+    {
+        return vec![trimmed.to_string()];
+    }
+    vec![
+        endpoint(trimmed, "/videos/generations"),
+        endpoint(trimmed, "/video/generations"),
+        endpoint(trimmed, "/videos"),
+    ]
+}
+
+fn extract_video_url_from_json(body: &Value) -> Option<String> {
+    let candidates = [
+        body.pointer("/metadata/url"),
+        body.pointer("/metadata/video_url"),
+        body.pointer("/content/video_url"),
+        body.pointer("/video_url"),
+        body.pointer("/url"),
+        body.pointer("/output/video_url"),
+        body.pointer("/output/url"),
+        body.pointer("/data/video_url"),
+        body.pointer("/data/url"),
+        body.pointer("/data/output"),
+        body.pointer("/data/0/url"),
+        body.pointer("/data/0/video_url"),
+        body.pointer("/videos/0/url"),
+        body.pointer("/result/video_url"),
+        body.pointer("/result/url"),
+    ];
+    for c in candidates {
+        if let Some(s) = c.and_then(|v| v.as_str()) {
+            let t = s.trim();
+            if t.starts_with("http://") || t.starts_with("https://") {
+                return Some(t.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn extract_video_task_id(body: &Value) -> Option<String> {
+    let candidates = [
+        body.get("id"),
+        body.get("task_id"),
+        body.get("taskId"),
+        body.pointer("/data/id"),
+        body.pointer("/data/task_id"),
+        body.pointer("/data/taskId"),
+    ];
+    for c in candidates {
+        if let Some(s) = c.and_then(|v| v.as_str()) {
+            let t = s.trim();
+            if !t.is_empty() {
+                return Some(t.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn normalize_video_status(raw: &str) -> (&'static str, u8, &'static str) {
+    let lower = raw.trim().to_lowercase();
+    match lower.as_str() {
+        "succeeded" | "success" | "completed" | "done" | "finished" => ("succeeded", 100, "视频生成完成"),
+        "failed" | "error" | "cancelled" | "canceled" | "expired" => ("failed", 0, "视频生成失败"),
+        "running" | "processing" | "in_progress" | "generating" => ("running", 55, "AI 正在渲染视频帧…"),
+        _ => ("queued", 18, "任务已提交，排队等待渲染…"),
+    }
+}
+
+pub async fn start_video_generation(req: VideoGenRequest) -> Result<VideoStartResult, String> {
+    let prompt_clean = req.prompt.trim();
+    // 汇总全部参考图（顺序：首帧图 -> 尾帧图 -> reference_images（关联数字资产等）-> 手填 reference_urls），去重保序
+    let mut all_ref_inputs: Vec<String> = Vec::new();
+    let mut push_unique = |s: &str| {
+        let t = s.trim();
+        if !t.is_empty() && !all_ref_inputs.iter().any(|x| x == t) {
+            all_ref_inputs.push(t.to_string());
+        }
+    };
+    if let Some(first) = req.first_frame_image.as_deref() {
+        push_unique(first);
+    }
+    if let Some(last) = req.last_frame_image.as_deref() {
+        push_unique(last);
+    }
+    for img in &req.reference_images {
+        push_unique(img);
+    }
+    for u in &req.reference_urls {
+        push_unique(u);
+    }
+
+    if prompt_clean.is_empty() && all_ref_inputs.is_empty() {
+        return Err("请填写视频画面描述，或连接一张上游图片作为首帧参考".into());
+    }
+    let snapshot = settings::resolve_request(CapId::VideoGen, None)?;
+    let client = build_http_client_for(&snapshot.provider.base_url, 60)?;
+
+    let ratio = req
+        .aspect_ratio
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("16:9");
+    let resolution = req
+        .resolution
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("720p");
+    let duration = req.duration.unwrap_or(5).clamp(2, 30);
+
+    logger::info(
+        "video_gen",
+        format!(
+            "start proto={:?} model={} dur={}s res={} ratio={} audio={} raw_refs={} prompt_chars={}",
+            snapshot.provider.protocol,
+            snapshot.model,
+            duration,
+            resolution,
+            ratio,
+            req.generate_audio.unwrap_or(true),
+            all_ref_inputs.len(),
+            prompt_clean.chars().count()
+        ),
+    );
+
+    let (remote_id, poll_url, immediate_url) = match snapshot.provider.protocol {
+        ProviderProtocol::VolcengineArkVideo => {
+            let tasks_url = volcengine_ark_tasks_url(&snapshot.provider.base_url);
+            // 火山方舟 Seedance 同时支持文本尾部参数标记（兼容 1.0 / 1.5 / 2.0）
+            let mut text_with_flags = if prompt_clean.is_empty() {
+                "让画面自然流畅地动起来，电影质感镜头运动".to_string()
+            } else {
+                prompt_clean.to_string()
+            };
+            if !text_with_flags.contains("--rt") && !text_with_flags.contains("--ratio") {
+                text_with_flags.push_str(&format!(" --rt {ratio}"));
+            }
+            if !text_with_flags.contains("--rs") && !text_with_flags.contains("--resolution") {
+                text_with_flags.push_str(&format!(" --rs {resolution}"));
+            }
+            if !text_with_flags.contains("--dur") && !text_with_flags.contains("--duration") {
+                text_with_flags.push_str(&format!(" --dur {duration}"));
+            }
+
+            let mut content = vec![json!({ "type": "text", "text": text_with_flags })];
+            if let Some(img) = req.first_frame_image.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let mut obj = json!({
+                    "type": "image_url",
+                    "image_url": { "url": img }
+                });
+                if req.last_frame_image.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_some() {
+                    obj["role"] = json!("first_frame");
+                }
+                content.push(obj);
+            }
+            if let Some(last_img) = req.last_frame_image.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                content.push(json!({
+                    "type": "image_url",
+                    "image_url": { "url": last_img },
+                    "role": "last_frame"
+                }));
+            }
+
+            let mut payload = json!({
+                "model": snapshot.model,
+                "content": content,
+            });
+            if req.generate_audio == Some(true) {
+                payload["generate_audio"] = json!(true);
+            }
+
+            let resp = client
+                .post(&tasks_url)
+                .bearer_auth(&snapshot.api_key)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| format!("提交 Seedance 视频任务失败：{e}"))?;
+            if !resp.status().is_success() {
+                return Err(log_and_map_http_error(
+                    resp,
+                    Some(CapId::VideoGen),
+                    &snapshot.model,
+                    snapshot.provider.protocol,
+                )
+                .await);
+            }
+            let body: Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("视频任务响应解析失败：{e}"))?;
+            let direct_url = extract_video_url_from_json(&body);
+            let rid = extract_video_task_id(&body).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let poll = format!("{}/{}", tasks_url.trim_end_matches('/'), rid);
+            (rid, poll, direct_url)
+        }
+        ProviderProtocol::OrbisVideoTasks => {
+            // Orbis AI 原生异步视频协议（POST /v1/tasks，GET /v1/tasks/{id}，结果在 metadata.url）
+            let tasks_url = orbis_tasks_url(&snapshot.provider.base_url);
+            // 自动将本地 Base64 首帧图与上游数字资产定妆图全部上传为公网临时直链，确保 Wan 3.0 真正收到全部参考图
+            let mut public_images: Vec<String> = Vec::new();
+            for item in all_ref_inputs.iter().take(10) {
+                let pub_url = resolve_public_image_url(item).await?;
+                if !public_images.iter().any(|x| x == &pub_url) {
+                    public_images.push(pub_url);
+                }
+            }
+
+            let prompt_final = if prompt_clean.is_empty() {
+                "严格参考输入的首帧画面与角色/场景视觉资产，让画面自然流畅地动起来，电影质感镜头运动".to_string()
+            } else if public_images.len() > 1 && !prompt_clean.contains("参考图") && !prompt_clean.contains("第一张") {
+                format!(
+                    "严格以第1张参考图作为镜头首帧构图与画风基准，并保持与其余{}张角色/场景定妆参考图完全一致的外观、画风与配色。{}",
+                    public_images.len() - 1,
+                    prompt_clean
+                )
+            } else {
+                prompt_clean.to_string()
+            };
+
+            let mut payload = json!({
+                "model": snapshot.model,
+                "prompt": prompt_final,
+                "duration_sec": duration,
+                "resolution": resolution,
+                "aspect_ratio": ratio,
+                "enable_audio": req.generate_audio.unwrap_or(true),
+            });
+            if !public_images.is_empty() {
+                payload["input_images"] = json!(public_images);
+            }
+            logger::info(
+                "video_gen",
+                format!(
+                    "orbis submit url={} model={} dur={}s input_images_count={} urls={:?}",
+                    tasks_url,
+                    snapshot.model,
+                    duration,
+                    public_images.len(),
+                    public_images
+                ),
+            );
+
+            let resp = client
+                .post(&tasks_url)
+                .bearer_auth(&snapshot.api_key)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| format!("提交 Orbis AI 视频任务失败：{e}"))?;
+            if !resp.status().is_success() {
+                return Err(log_and_map_http_error(
+                    resp,
+                    Some(CapId::VideoGen),
+                    &snapshot.model,
+                    snapshot.provider.protocol,
+                )
+                .await);
+            }
+            let body: Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("Orbis AI 视频响应解析失败：{e}"))?;
+            let direct_url = extract_video_url_from_json(&body);
+            let rid = extract_video_task_id(&body)
+                .ok_or_else(|| "Orbis AI 未返回任务 id，请检查模型线路与 Key 绑定".to_string())?;
+            logger::info(
+                "video_gen",
+                format!("orbis accepted task_id={rid} direct_url={}", direct_url.is_some()),
+            );
+            let poll = format!("{}/{}", tasks_url.trim_end_matches('/'), rid);
+            (rid, poll, direct_url)
+        }
+        ProviderProtocol::OpenaiVideoGenerations => {
+            let candidates = openai_video_candidate_urls(&snapshot.provider.base_url);
+            let mut payload = json!({
+                "model": snapshot.model,
+                "prompt": if prompt_clean.is_empty() { "让画面自然流畅地动起来" } else { prompt_clean },
+                "aspect_ratio": ratio,
+                "ratio": ratio,
+                "duration": duration,
+                "resolution": resolution,
+            });
+            let mut imgs: Vec<String> = Vec::new();
+            if let Some(img) = req.first_frame_image.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                payload["image_url"] = json!(img);
+                imgs.push(img.to_string());
+            }
+            if let Some(last_img) = req.last_frame_image.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                imgs.push(last_img.to_string());
+            }
+            if !imgs.is_empty() {
+                payload["images"] = json!(imgs);
+            }
+
+            let mut last_err: Option<String> = None;
+            let mut success_res: Option<(String, String, Option<String>)> = None;
+            for (idx, url) in candidates.iter().enumerate() {
+                let resp = client
+                    .post(url)
+                    .bearer_auth(&snapshot.api_key)
+                    .json(&payload)
+                    .send()
+                    .await
+                    .map_err(|e| format!("提交视频生成任务失败：{e}"))?;
+                if resp.status().as_u16() == 404 && idx + 1 < candidates.len() {
+                    last_err = Some(format!("接口 {url} 返回 404，自动尝试备用端点"));
+                    continue;
+                }
+                if !resp.status().is_success() {
+                    return Err(log_and_map_http_error(
+                        resp,
+                        Some(CapId::VideoGen),
+                        &snapshot.model,
+                        snapshot.provider.protocol,
+                    )
+                    .await);
+                }
+                let body: Value = resp
+                    .json()
+                    .await
+                    .map_err(|e| format!("视频任务响应解析失败：{e}"))?;
+                let direct_url = extract_video_url_from_json(&body);
+                let rid = extract_video_task_id(&body).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                let poll = format!("{}/{}", url.trim_end_matches('/'), rid);
+                success_res = Some((rid, poll, direct_url));
+                break;
+            }
+            match success_res {
+                Some(v) => v,
+                None => return Err(last_err.unwrap_or_else(|| "视频接口请求失败，请检查 Base URL 与协议".into())),
+            }
+        }
+        _ => {
+            return Err("当前视频生成槽位未使用视频协议，请在「设置 → 视频生成」中选择火山方舟（Seedance）或即梦/视频中转协议".into());
+        }
+    };
+
+    let local_id = format!("vid_{}", uuid::Uuid::new_v4().simple());
+    let status_str = if immediate_url.is_some() {
+        "succeeded"
+    } else {
+        "queued"
+    };
+    {
+        let mut map = VIDEO_TASKS
+            .lock()
+            .map_err(|_| "视频任务状态锁异常".to_string())?;
+        map.insert(
+            local_id.clone(),
+            VideoTaskEntry {
+                remote_id,
+                poll_url,
+                base_url: snapshot.provider.base_url.clone(),
+                api_key: snapshot.api_key.clone(),
+                protocol: snapshot.provider.protocol,
+                model: snapshot.model.clone(),
+                immediate_url: immediate_url.clone(),
+            },
+        );
+    }
+
+    Ok(VideoStartResult {
+        task_id: local_id,
+        model: snapshot.model,
+        status: status_str.to_string(),
+        video_url: immediate_url,
+    })
+}
+
+pub async fn poll_video_generation(task_id: &str) -> Result<VideoTaskStatus, String> {
+    let entry = {
+        let map = VIDEO_TASKS
+            .lock()
+            .map_err(|_| "视频任务状态锁异常".to_string())?;
+        map.get(task_id)
+            .cloned()
+            .ok_or_else(|| "未找到对应的视频生成任务，可能应用已重启".to_string())?
+    };
+
+    if let Some(url) = entry.immediate_url {
+        return Ok(VideoTaskStatus {
+            task_id: task_id.to_string(),
+            status: "succeeded".into(),
+            progress: 100,
+            message: "视频生成完成".into(),
+            video_url: Some(url),
+            model: Some(entry.model),
+            error: None,
+        });
+    }
+
+    let client = build_http_client_for(&entry.base_url, 30)?;
+    let resp = client
+        .get(&entry.poll_url)
+        .bearer_auth(&entry.api_key)
+        .send()
+        .await
+        .map_err(|e| format!("查询视频任务状态失败：{e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(log_and_map_http_error(
+            resp,
+            Some(CapId::VideoGen),
+            &entry.model,
+            entry.protocol,
+        )
+        .await);
+    }
+
+    let body: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("视频状态 JSON 解析失败：{e}"))?;
+
+    let raw_status = body
+        .get("status")
+        .or_else(|| body.get("state"))
+        .or_else(|| body.pointer("/data/status"))
+        .or_else(|| body.pointer("/data/state"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("running");
+
+    let video_url = extract_video_url_from_json(&body);
+    let (norm_status, default_progress, default_msg) = if video_url.is_some() {
+        ("succeeded", 100, "视频生成完成")
+    } else {
+        normalize_video_status(raw_status)
+    };
+
+    let progress = body
+        .get("progress")
+        .or_else(|| body.pointer("/data/progress"))
+        .and_then(|v| {
+            v.as_u64()
+                .map(|n| n.min(100) as u8)
+                .or_else(|| v.as_str().and_then(|s| s.trim_end_matches('%').parse::<u8>().ok()))
+        })
+        .unwrap_or(default_progress);
+
+    let err_msg = if norm_status == "failed" {
+        body.pointer("/error/message")
+            .or_else(|| body.get("fail_reason"))
+            .or_else(|| body.get("message"))
+            .or_else(|| body.pointer("/data/fail_reason"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or_else(|| Some(format!("上游任务失败（{}）", entry.remote_id)))
+    } else {
+        None
+    };
+
+    if norm_status == "succeeded" {
+        logger::info(
+            "video_gen",
+            format!(
+                "succeeded task_id={} model={} url={}",
+                entry.remote_id,
+                entry.model,
+                video_url.as_deref().unwrap_or("")
+            ),
+        );
+    } else if norm_status == "failed" {
+        logger::warn(
+            "video_gen",
+            format!(
+                "failed task_id={} model={} err={}",
+                entry.remote_id,
+                entry.model,
+                err_msg.as_deref().unwrap_or("unknown")
+            ),
+        );
+    }
+
+    Ok(VideoTaskStatus {
+        task_id: task_id.to_string(),
+        status: norm_status.to_string(),
+        progress,
+        message: err_msg.clone().unwrap_or_else(|| default_msg.to_string()),
+        video_url,
+        model: Some(entry.model),
+        error: err_msg,
+    })
+}
+
+pub async fn download_video_to_path(video_url: &str, target_path: &str) -> Result<u64, String> {
+    let trimmed = video_url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("无效的视频链接".into());
+    }
+    let client = build_http_client_for(trimmed, 180)?;
+    let resp = client
+        .get(trimmed)
+        .send()
+        .await
+        .map_err(|e| format!("下载视频失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("下载视频失败，上游返回 HTTP {}", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("读取视频内容失败：{e}"))?;
+    if bytes.is_empty() {
+        return Err("下载的视频文件为空".into());
+    }
+    if let Some(parent) = std::path::Path::new(target_path).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(target_path, &bytes).map_err(|e| format!("写入本地视频文件失败：{e}"))?;
+    Ok(bytes.len() as u64)
 }

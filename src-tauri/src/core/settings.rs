@@ -1264,6 +1264,18 @@ mod tests {
         assert!(ProviderProtocol::OpenaiResponses.supports_cap(CapId::Image));
         assert!(ProviderProtocol::AnthropicMessages.supports_cap(CapId::Image));
         assert!(ProviderProtocol::GeminiNative.supports_cap(CapId::Image));
+
+        // 视频生成默认火山方舟 Seedance 且未配置，协议矩阵互不串槽
+        assert_eq!(find_cap(CapId::VideoGen).provider, "volcengine");
+        assert_eq!(
+            find_cap(CapId::VideoGen).model,
+            "doubao-seedance-1-5-pro-251215"
+        );
+        assert!(!find_cap(CapId::VideoGen).configured);
+        assert!(ProviderProtocol::VolcengineArkVideo.supports_cap(CapId::VideoGen));
+        assert!(ProviderProtocol::OpenaiVideoGenerations.supports_cap(CapId::VideoGen));
+        assert!(!ProviderProtocol::VolcengineArkVideo.supports_cap(CapId::Text));
+        assert!(!ProviderProtocol::OpenaiChatCompletions.supports_cap(CapId::VideoGen));
     }
 
     #[test]

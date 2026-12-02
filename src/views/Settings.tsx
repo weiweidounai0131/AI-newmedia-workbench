@@ -14,6 +14,7 @@ const CAPABILITY_TITLES: Record<CapId, string> = {
   visionImg: '图片识别',
   visionVideo: '视频识别',
   image: '图片生成',
+  videoGen: '视频生成',
 };
 
 export default function Settings() {
@@ -241,7 +242,9 @@ export default function Settings() {
 
   function startNewCapabilityConfig(cap: CapId) {
     invalidateModelDiscovery();
-    setProviderDraft({ mode: 'create', cap, label: '', baseURL: '', protocol: 'openai-chat-completions', apiKey: '', models: [] });
+    const defaultProtocol: ProviderDraftRequest['protocol'] =
+      cap === 'videoGen' ? 'orbis-video-tasks' : 'openai-chat-completions';
+    setProviderDraft({ mode: 'create', cap, label: '', baseURL: '', protocol: defaultProtocol, apiKey: '', models: [] });
     setAvailableModelIds([]);
     setManualModelId('');
     setConfigEditorOpen(true);
@@ -349,7 +352,19 @@ export default function Settings() {
   }
 
   function protocolAllowed(protocol: ProviderDraftRequest['protocol'], cap: CapId) {
-    // 全部 4 个能力槽位均支持三种通用协议；Google Gemini 原生协议额外供图片生成槽位使用
+    if (cap === 'videoGen') {
+      return (
+        protocol === 'volcengine-ark-video' ||
+        protocol === 'orbis-video-tasks' ||
+        protocol === 'openai-video-generations'
+      );
+    }
+    if (
+      protocol === 'volcengine-ark-video' ||
+      protocol === 'orbis-video-tasks' ||
+      protocol === 'openai-video-generations'
+    )
+      return false;
     if (protocol === 'gemini-native') return cap === 'image';
     return true;
   }
@@ -456,9 +471,9 @@ export default function Settings() {
     try {
       const result = await api.setXhsDownloadDir(value);
       await api.getSettings().then(setSettings);
-      toast(value ? `洗稿素材缓存目录已保存：${result.xhsDownloadDir}` : '已恢复使用默认本地缓存目录', 'success');
+      toast(value ? `改写素材缓存目录已保存：${result.xhsDownloadDir}` : '已恢复使用默认本地缓存目录', 'success');
     } catch (e: any) {
-      toast(e?.message || '保存洗稿素材缓存目录失败', 'danger');
+      toast(e?.message || '保存改写素材缓存目录失败', 'danger');
     } finally {
       setSavingXhsDownloadDir(false);
     }
@@ -637,8 +652,21 @@ export default function Settings() {
                       </label>
                       <label className="provider-field full-width">
                         <span>API 根地址</span>
-                        <Input aria-label="API 根地址" value={providerDraft.baseURL} onValueChange={(value) => updateProviderRequestConfig({ baseURL: value })} placeholder="https://api.example.com/v1" />
-                        <small>填写服务提供方给出的 API 根地址。</small>
+                        <Input
+                          aria-label="API 根地址"
+                          value={providerDraft.baseURL}
+                          onValueChange={(value) => updateProviderRequestConfig({ baseURL: value })}
+                          placeholder={
+                            configModalCap === 'videoGen'
+                              ? 'https://api.orbiorbi.com/v1（Orbis AI · Wan 3.0）或通用视频接口地址'
+                              : 'https://api.example.com/v1'
+                          }
+                        />
+                        <small>
+                          {configModalCap === 'videoGen'
+                            ? '推荐使用 Orbis AI 中转（https://api.orbiorbi.com/v1，默认模型 wan-3.0），也兼容火山方舟及通用视频中转。'
+                            : '填写服务提供方给出的 API 根地址。'}
+                        </small>
                       </label>
                       <label className="provider-field">
                         <span>接口协议</span>
@@ -652,11 +680,21 @@ export default function Settings() {
                             updateProviderRequestConfig({ protocol });
                           }}
                         >
-                          <option value="openai-chat-completions">OpenAI Chat Completions</option>
-                          <option value="openai-responses">OpenAI Responses</option>
-                          <option value="anthropic-messages">Anthropic Messages</option>
-                          {configModalCap === 'image' && (
-                            <option value="gemini-native">Google Gemini</option>
+                          {configModalCap === 'videoGen' ? (
+                            <>
+                              <option value="orbis-video-tasks">Orbis AI 异步任务（/v1/tasks · Wan 3.0 推荐）</option>
+                              <option value="volcengine-ark-video">火山方舟 · 原生视频协议</option>
+                              <option value="openai-video-generations">即梦 / 通用视频中转（/videos/generations）</option>
+                            </>
+                          ) : (
+                            <>
+                              <option value="openai-chat-completions">OpenAI Chat Completions</option>
+                              <option value="openai-responses">OpenAI Responses</option>
+                              <option value="anthropic-messages">Anthropic Messages</option>
+                              {configModalCap === 'image' && (
+                                <option value="gemini-native">Google Gemini</option>
+                              )}
+                            </>
                           )}
                         </select>
                       </label>
@@ -717,14 +755,14 @@ export default function Settings() {
           </div>
           <div className="tiny" style={{ color: 'var(--text-3)' }}>{runtime?.message || '正在检测本机环境…'}</div>
           <div className="set-row xhs-download-dir-row" style={{ alignItems: 'center', gap: 16, flexWrap: 'wrap', borderBottom: 'none', paddingBottom: 6 }}>
-            <div className="s-t" style={{ whiteSpace: 'nowrap', minWidth: 120 }}>洗稿素材缓存目录</div>
+            <div className="s-t" style={{ whiteSpace: 'nowrap', minWidth: 120 }}>改写素材缓存目录</div>
             <div style={{ display: 'flex', flex: '1 1 360px', minWidth: 260, gap: 8, alignItems: 'center' }}>
               <Input
                 value={xhsDownloadDirInput}
                 onValueChange={setXhsDownloadDirInput}
                 placeholder="未自定义，使用默认本地缓存目录"
                 size="sm"
-                aria-label="洗稿素材缓存目录"
+                aria-label="改写素材缓存目录"
                 className="rootdir-input"
               />
               <Button size="sm" variant="bordered" className="topic-outline-button" onPress={() => void chooseXhsDownloadDir()}>选择</Button>
@@ -980,7 +1018,7 @@ export default function Settings() {
               <div className="about-name">AI新媒体工作台</div>
               <div className="about-meta">版本：{appVersion || '读取中…'}</div>
               <div className="about-meta">开发者：jiangjiawei</div>
-              <p>面向日常新媒体内容创作的本地工作台，覆盖选题、创意、洗稿、提示词、出图、公众号排版与本地素材归档。</p>
+              <p>面向日常新媒体内容创作的本地工作台，覆盖选题、借势、改写、提示词、出图、公众号排版、无限画布与本地素材库管理。</p>
               <div className="about-copyright">Copyright © 2026 jiangjiawei. 保留所有权利。</div>
             </div>
           </div>

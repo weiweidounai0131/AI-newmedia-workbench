@@ -1,49 +1,62 @@
-import { useState } from 'react';
-import { Button, Textarea, Input, Chip, Checkbox, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Slider } from '@heroui/react';
-import { useApp, setChutu, setTishici, setView, updateWorkflow } from '../store/appStore';
+import { useMemo, useState } from 'react';
+import { Button, Textarea, Input, Chip, Slider } from '@heroui/react';
+import { useApp, setChutu, setTishici, setView, updateWorkflow, type LibFile } from '../store/appStore';
 import { api } from '../api/client';
 import { Icon } from '../icons';
 import { AiStreamBox } from '../motion';
 import { useToastMsg, copyText } from '../lib/ui';
+import { readLocalDocumentText } from '../lib/mediaExtract';
+import {
+  LibraryImportModal,
+  RecordImportModal,
+  type ImportRecordItem,
+} from '../components/ImportModals';
 
 export default function Tishici() {
   const t = useApp((s) => s.tishici);
+  const xigaoOut = useApp((s) => s.xigao.out);
+  const xigaoTitle = useApp((s) => s.xigao.importTitle);
   const xigaoTable = useApp((s) => s.xigaoTable);
+  const creativeOut = useApp((s) => s.creative.out);
+  const creativeTitle = useApp((s) => s.creative.title);
   const creativeTable = useApp((s) => s.creativeTable);
+  const lib = useApp((s) => s.lib);
   const toast = useToastMsg();
-  const [optimizeHint, setOptimizeHint] = useState('');
-  const [importOpen, setImportOpen] = useState(false);
-  const [selectedXigaoId, setSelectedXigaoId] = useState('');
-  const [creativeImportOpen, setCreativeImportOpen] = useState(false);
-  const [selectedCreativeId, setSelectedCreativeId] = useState('');
 
-  async function onWordUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  const [optimizeHint, setOptimizeHint] = useState('');
+  const [xigaoImportOpen, setXigaoImportOpen] = useState(false);
+  const [creativeImportOpen, setCreativeImportOpen] = useState(false);
+  const [libImportOpen, setLibImportOpen] = useState(false);
+
+  async function onLocalUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
     if (!f) return;
     try {
-      const text = /\.txt$/i.test(f.name) ? await f.text() : (await api.parseWord({ name: f.name, data: await fileToDataUrl(f) })).text || '';
+      const text = await readLocalDocumentText(f);
       if (!text.trim()) throw new Error('未读取到正文内容');
       setTishici({ src: text.trim() });
-      toast(`已导入 Word「${f.name}」`, 'success');
+      toast(`已从本地导入「${f.name}」`, 'success');
     } catch (error: any) {
-      toast(error?.message || 'Word 导入失败', 'danger');
+      toast(error?.message || '文件导入失败', 'danger');
     } finally {
       e.target.value = '';
     }
   }
 
-  function fileToDataUrl(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('读取文件失败'));
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.readAsDataURL(file);
-    });
+  async function importFromLibraryFile(file: LibFile) {
+    try {
+      const res = await api.readLibraryWord(file.folder, file.name);
+      if (res.error || !res.text?.trim()) throw new Error(res.error || '读取文件失败');
+      setTishici({ src: res.text.trim() });
+      toast(`已从素材库导入「${file.name}」`, 'success');
+    } catch (err: any) {
+      toast(err?.message || '从素材库导入失败', 'danger');
+    }
   }
 
   async function generate(optimize = false) {
     if (t.generating) return toast('提示词仍在生成中，请等待完成后再操作', 'warning');
-    if (!t.src.trim()) return toast('请先填写稿件内容', 'warning');
+    if (!t.src.trim()) return toast('请先填写输入内容', 'warning');
     if (optimize && !optimizeHint.trim()) return toast('请先填写优化意见', 'warning');
     setTishici({ generating: true });
     try {
@@ -88,16 +101,16 @@ export default function Tishici() {
       ? { cls: 'warn', msg: 'AI 未使用约定分隔符，系统已按「图片提示词」小标题兜底拆分，请核对两框内容是否正确。' }
       : t.parseMode === 'partial'
         ? { cls: 'warn', msg: `AI 少生成了部分图片提示词，请补齐 ${t.imageCount} 张图片的提示词后再出图。` }
-      : t.parseMode === 'failed'
-        ? { cls: 'err', msg: '拆分失败：AI 输出里既没有分隔符也没有小标题，已整段放入「文字文案」。可重新生成，或手动把图片提示词剪切到下框。' }
-        : null;
+        : t.parseMode === 'failed'
+          ? { cls: 'err', msg: '拆分失败：AI 输出里既没有分隔符也没有小标题，已整段放入「文字文案」。可重新生成，或手动把图片提示词剪切到下框。' }
+          : null;
 
   const outputImgs = t.outImgs?.length ? t.outImgs : t.outImg.trim() ? [t.outImg] : [];
   const visibleImageCount = t.imageCount;
   const hasAllImagePrompts = outputImgs.length >= visibleImageCount && outputImgs.slice(0, visibleImageCount).every((item) => item.trim());
 
   function setImagePrompt(index: number, value: string) {
-    const next = Array.from({ length: visibleImageCount }, (_, current) => current === index ? value : outputImgs[current] || '');
+    const next = Array.from({ length: visibleImageCount }, (_, current) => (current === index ? value : outputImgs[current] || ''));
     setTishici({
       outImg: next[0] || '',
       outImgs: next,
@@ -107,37 +120,51 @@ export default function Tishici() {
     });
   }
 
-  const washRecords = [...xigaoTable].filter((record) => record.content.trim());
+  const xigaoRecords = useMemo<ImportRecordItem[]>(() => {
+    const items: ImportRecordItem[] = [];
+    if (xigaoOut.trim()) {
+      items.push({
+        id: '__current_xigao__',
+        title: xigaoTitle || '当前「改写」最新输出',
+        content: xigaoOut.trim(),
+        subtitle: '当前改写工作台实时内容',
+        badge: '最新',
+      });
+    }
+    for (const record of xigaoTable) {
+      if (!record.content.trim()) continue;
+      items.push({
+        id: record.id,
+        title: record.title,
+        content: record.content.trim(),
+        subtitle: `${record.date} · ${record.source === '—' ? '手动导入' : record.source}`,
+      });
+    }
+    return items;
+  }, [xigaoOut, xigaoTitle, xigaoTable]);
 
-  function openImportFromXigaoTable() {
-    if (!washRecords.length) return toast('洗稿表暂无可导入内容，先完成一次洗稿并导出到洗稿表', 'warning');
-    setSelectedXigaoId(washRecords[0].id);
-    setImportOpen(true);
-  }
-
-  function importFromXigaoTable() {
-    const record = washRecords.find((item) => item.id === selectedXigaoId);
-    if (!record) return toast('请选择一份洗稿内容', 'warning');
-    setTishici({ src: record.content.trim() });
-    setImportOpen(false);
-    toast(`已导入「${record.title}」的完整洗稿内容`, 'success');
-  }
-
-  const creativeRecords = [...creativeTable].filter((record) => record.content.trim());
-
-  function openImportFromCreativeTable() {
-    if (!creativeRecords.length) return toast('创意表暂无可导入内容，先完成一次创意并导出到素材库', 'warning');
-    setSelectedCreativeId(creativeRecords[0].id);
-    setCreativeImportOpen(true);
-  }
-
-  function importFromCreativeTable() {
-    const record = creativeRecords.find((item) => item.id === selectedCreativeId);
-    if (!record) return toast('请选择一份创意内容', 'warning');
-    setTishici({ src: record.content.trim() });
-    setCreativeImportOpen(false);
-    toast(`已导入「${record.title}」的完整创意内容`, 'success');
-  }
+  const creativeRecords = useMemo<ImportRecordItem[]>(() => {
+    const items: ImportRecordItem[] = [];
+    if (creativeOut.trim()) {
+      items.push({
+        id: '__current_creative__',
+        title: creativeTitle || '当前「借势」最新输出',
+        content: creativeOut.trim(),
+        subtitle: '当前借势工作台实时内容',
+        badge: '最新',
+      });
+    }
+    for (const record of creativeTable) {
+      if (!record.content.trim()) continue;
+      items.push({
+        id: record.id,
+        title: record.title,
+        content: record.content.trim(),
+        subtitle: `${record.date} · 参考：${record.hotTitle || '—'}`,
+      });
+    }
+    return items;
+  }, [creativeOut, creativeTitle, creativeTable]);
 
   function confirmAndGoToChutu() {
     const requiredCount = t.imageCount;
@@ -166,19 +193,22 @@ export default function Tishici() {
               <Icon name="layers" className="ic" size={18} /> 内容导入
             </h3>
             <div className="spacer" />
-            <Button size="sm" variant="bordered" className="topic-outline-button" onPress={openImportFromCreativeTable}>
-              <Icon name="spark" className="ic" size={14} /> 从创意表导入
+            <Button size="sm" variant="bordered" className="topic-outline-button" onPress={() => setCreativeImportOpen(true)}>
+              <Icon name="spark" className="ic" size={13} /> 借势表
             </Button>
-            <Button size="sm" variant="bordered" className="topic-outline-button" onPress={openImportFromXigaoTable}>
-              <Icon name="inbox" className="ic" size={14} /> 从洗稿表导入
+            <Button size="sm" variant="bordered" className="topic-outline-button" onPress={() => setXigaoImportOpen(true)}>
+              <Icon name="pen" className="ic" size={13} /> 改写表
+            </Button>
+            <Button size="sm" variant="bordered" className="topic-outline-button" onPress={() => setLibImportOpen(true)}>
+              <Icon name="archive" className="ic" size={13} /> 素材库
             </Button>
             <Button as="label" size="sm" variant="bordered" className="topic-outline-button" style={{ cursor: 'pointer' }}>
-              <Icon name="upload" className="ic" size={14} /> 导入 Word
+              <Icon name="upload" className="ic" size={13} /> 本地导入
               <input
                 type="file"
-                accept=".docx,.txt,text/plain"
+                accept=".docx,.xlsx,.txt,.md,text/plain"
                 style={{ display: 'none' }}
-                onChange={onWordUpload}
+                onChange={onLocalUpload}
               />
             </Button>
           </div>
@@ -192,13 +222,13 @@ export default function Tishici() {
               </button>
             </div>
             <div className="field">
-              <label>稿件内容（贴入）</label>
+              <label>输入内容（贴入）</label>
               <Textarea
                 value={t.src}
                 onValueChange={(v) => setTishici({ src: v })}
                 isDisabled={t.generating}
                 minRows={6}
-                placeholder="贴入洗稿后的文案…"
+                placeholder="贴入改写或借势后的内容…"
               />
             </div>
             <div className="field">
@@ -272,45 +302,45 @@ export default function Tishici() {
               />
             ) : (
               <>
-            {t.type === 'tp' && (
-              <div id="tTextWrap">
-                <div className="out-head">
-                  <b style={{ fontSize: 13 }}>文字文案</b>
-                  {t.parseMode === 'delim' && <Chip size="sm" variant="flat" color="success">已拆分</Chip>}
-                  <div className="spacer" />
-                  <Button size="sm" variant="light" isDisabled={!t.outText} onPress={() => copyText(t.outText)}>
-                    <Icon name="copy" className="ic" size={14} /> 复制
-                  </Button>
-                </div>
-                <Textarea
-                  aria-label="文字文案"
-                  className="output-editor"
-                  value={t.outText}
-                  onValueChange={(v) => setTishici({ outText: v, done: t.type === 'img' ? Boolean(outputImgs[0]?.trim()) : Boolean(v.trim()) && hasAllImagePrompts })}
-                  minRows={6}
-                  placeholder="点击左侧「AI 生成提示词」生成提示词"
-                />
-              </div>
-            )}
-            {Array.from({ length: visibleImageCount }, (_, index) => (
-              <div key={index} id={index === 0 ? 'tImgWrap' : undefined} style={t.type === 'tp' || index > 0 ? { marginTop: 14 } : undefined}>
-                <div className="out-head">
-                  <b style={{ fontSize: 13 }}>{`图片 ${index + 1} 提示词`}</b>
-                  <div className="spacer" />
-                  <Button size="sm" variant="light" isDisabled={!outputImgs[index]} onPress={() => copyText(outputImgs[index] || '')}>
-                    <Icon name="copy" className="ic" size={14} /> 复制
-                  </Button>
-                </div>
-                <Textarea
-                  aria-label={`图片 ${index + 1} 提示词`}
-                  className="output-editor output-editor-code"
-                  value={outputImgs[index] || ''}
-                  onValueChange={(v) => setImagePrompt(index, v)}
-                  minRows={6}
-                  placeholder="点击左侧「AI 生成提示词」生成提示词"
-                />
-              </div>
-            ))}
+                {t.type === 'tp' && (
+                  <div id="tTextWrap">
+                    <div className="out-head">
+                      <b style={{ fontSize: 13 }}>文字文案</b>
+                      {t.parseMode === 'delim' && <Chip size="sm" variant="flat" color="success">已拆分</Chip>}
+                      <div className="spacer" />
+                      <Button size="sm" variant="light" isDisabled={!t.outText} onPress={() => copyText(t.outText)}>
+                        <Icon name="copy" className="ic" size={14} /> 复制
+                      </Button>
+                    </div>
+                    <Textarea
+                      aria-label="文字文案"
+                      className="output-editor"
+                      value={t.outText}
+                      onValueChange={(v) => setTishici({ outText: v, done: t.type === 'img' ? Boolean(outputImgs[0]?.trim()) : Boolean(v.trim()) && hasAllImagePrompts })}
+                      minRows={6}
+                      placeholder="点击左侧「AI 生成提示词」生成提示词"
+                    />
+                  </div>
+                )}
+                {Array.from({ length: visibleImageCount }, (_, index) => (
+                  <div key={index} id={index === 0 ? 'tImgWrap' : undefined} style={t.type === 'tp' || index > 0 ? { marginTop: 14 } : undefined}>
+                    <div className="out-head">
+                      <b style={{ fontSize: 13 }}>{`图片 ${index + 1} 提示词`}</b>
+                      <div className="spacer" />
+                      <Button size="sm" variant="light" isDisabled={!outputImgs[index]} onPress={() => copyText(outputImgs[index] || '')}>
+                        <Icon name="copy" className="ic" size={14} /> 复制
+                      </Button>
+                    </div>
+                    <Textarea
+                      aria-label={`图片 ${index + 1} 提示词`}
+                      className="output-editor output-editor-code"
+                      value={outputImgs[index] || ''}
+                      onValueChange={(v) => setImagePrompt(index, v)}
+                      minRows={6}
+                      placeholder="点击左侧「AI 生成提示词」生成提示词"
+                    />
+                  </div>
+                ))}
               </>
             )}
             <div className="optimize">
@@ -338,66 +368,44 @@ export default function Tishici() {
         </div>
       </div>
 
-      <Modal isOpen={importOpen} onOpenChange={setImportOpen} size="lg" scrollBehavior="inside">
-        <ModalContent>
-          {(onClose) => (
-            <>
-              <ModalHeader>从洗稿表导入内容</ModalHeader>
-              <ModalBody>
-                <p className="tiny" style={{ marginTop: -4 }}>选择一条已完成的洗稿记录，直接导入其洗稿后正文。</p>
-                <div style={{ display: 'grid', gap: 6 }}>
-                  {washRecords.map((record) => {
-                    const selected = record.id === selectedXigaoId;
-                    return (
-                      <label
-                        key={record.id}
-                        style={{
-                          display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%', padding: '9px 10px',
-                          border: `1px solid ${selected ? 'var(--accent-line)' : 'var(--border)'}`,
-                          borderRadius: 'var(--radius-sm)', background: selected ? 'var(--accent-weak)' : 'var(--surface)',
-                          color: 'var(--text)', textAlign: 'left', cursor: 'pointer',
-                        }}
-                      >
-                        <Checkbox size="sm" isSelected={selected} onValueChange={() => setSelectedXigaoId(record.id)} aria-label={`选择 ${record.title}`} />
-                        <span style={{ minWidth: 0 }}>
-                          <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: 13, fontWeight: 600, lineHeight: 1.4 }}>{record.title}</span>
-                          <span className="tiny" style={{ display: 'block', marginTop: 3 }}>{record.source === '—' ? '手动导入' : record.source} · 已完成洗稿</span>
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </ModalBody>
-              <ModalFooter>
-                <Button variant="light" onPress={onClose}>取消</Button>
-                <Button color="primary" isDisabled={!selectedXigaoId} onPress={importFromXigaoTable}>导入所选洗稿</Button>
-              </ModalFooter>
-            </>
-          )}
-        </ModalContent>
-      </Modal>
-      <Modal isOpen={creativeImportOpen} onOpenChange={setCreativeImportOpen} size="lg" scrollBehavior="inside">
-        <ModalContent>
-          {(onClose) => (
-            <>
-              <ModalHeader>从创意表导入内容</ModalHeader>
-              <ModalBody>
-                <p className="tiny" style={{ marginTop: -4 }}>选择一条已归档的创意记录，直接导入其完整创意正文。</p>
-                <div style={{ display: 'grid', gap: 6 }}>
-                  {creativeRecords.map((record) => {
-                    const selected = record.id === selectedCreativeId;
-                    return <label key={record.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%', padding: '9px 10px', border: `1px solid ${selected ? 'var(--accent-line)' : 'var(--border)'}`, borderRadius: 'var(--radius-sm)', background: selected ? 'var(--accent-weak)' : 'var(--surface)', color: 'var(--text)', textAlign: 'left', cursor: 'pointer' }}>
-                      <Checkbox size="sm" isSelected={selected} onValueChange={() => setSelectedCreativeId(record.id)} aria-label={`选择 ${record.title}`} />
-                      <span style={{ minWidth: 0 }}><span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: 13, fontWeight: 600, lineHeight: 1.4 }}>{record.title}</span><span className="tiny" style={{ display: 'block', marginTop: 3 }}>热点：{record.hotTitle || '—'} · 已完成创意</span></span>
-                    </label>;
-                  })}
-                </div>
-              </ModalBody>
-              <ModalFooter><Button variant="light" onPress={onClose}>取消</Button><Button color="primary" isDisabled={!selectedCreativeId} onPress={importFromCreativeTable}>导入所选创意</Button></ModalFooter>
-            </>
-          )}
-        </ModalContent>
-      </Modal>
+      {/* 全站统一样式的导入弹窗 */}
+      <RecordImportModal
+        isOpen={creativeImportOpen}
+        onClose={() => setCreativeImportOpen(false)}
+        title="借势表"
+        description="选择一条借势内容导入到提示词工作台"
+        emptyText="借势表暂无可导入内容，请先完成一次借势生成"
+        items={creativeRecords}
+        onSelect={(item) => {
+          setTishici({ src: item.content });
+          toast(`已导入「${item.title}」`, 'success');
+        }}
+      />
+
+      <RecordImportModal
+        isOpen={xigaoImportOpen}
+        onClose={() => setXigaoImportOpen(false)}
+        title="改写表"
+        description="选择一条改写内容导入到提示词工作台"
+        emptyText="改写表暂无可导入内容，请先完成一次改写生成"
+        items={xigaoRecords}
+        onSelect={(item) => {
+          setTishici({ src: item.content });
+          toast(`已导入「${item.title}」`, 'success');
+        }}
+      />
+
+      <LibraryImportModal
+        isOpen={libImportOpen}
+        onClose={() => setLibImportOpen(false)}
+        files={lib}
+        allowedKinds={['w', 'x']}
+        excludeFolders={['图片', '排版', '选题']}
+        defaultFolder="洗稿"
+        title="素材库"
+        description="按文件夹目录浏览并选择素材库中的文稿或分镜表"
+        onSelect={(file) => void importFromLibraryFile(file)}
+      />
     </div>
   );
 }

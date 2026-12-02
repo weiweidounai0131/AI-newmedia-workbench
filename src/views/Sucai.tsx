@@ -7,13 +7,16 @@ import { ActivePill, MOTION_SPRING, PageTransition, StaggerItem, m } from '../mo
 import { useToastMsg } from '../lib/ui';
 
 const FOLDERS: ('选题' | '创意' | '洗稿' | '排版' | '图片')[] = ['选题', '创意', '洗稿', '排版', '图片'];
-const FOLDER_META: Record<'选题' | '创意' | '洗稿' | '排版' | '图片', { icon: string; desc: string; color: string }> = {
-  选题: { icon: 'target', desc: '热榜与搜索选题表 (.xlsx)', color: '#159a58' },
-  创意: { icon: 'spark', desc: '借势创意文案 (.docx)', color: '#7c3aed' },
-  洗稿: { icon: 'pen', desc: '识别与改写稿件 (.docx)', color: '#2563eb' },
-  排版: { icon: 'layout', desc: '公众号排版成品 (.html)', color: '#0891b2' },
-  图片: { icon: 'image', desc: 'AI 成品海报与配图', color: '#ea580c' },
+const FOLDER_META: Record<'选题' | '创意' | '洗稿' | '排版' | '图片', { label: string; icon: string; desc: string; color: string }> = {
+  选题: { label: '选题', icon: 'target', desc: '热榜与搜索选题表 (.xlsx)', color: '#159a58' },
+  创意: { label: '借势', icon: 'spark', desc: '热点借势文案 (.docx)', color: '#7c3aed' },
+  洗稿: { label: '改写', icon: 'pen', desc: '改写文案与分镜表 (.docx / .xlsx)', color: '#2563eb' },
+  排版: { label: '排版', icon: 'layout', desc: '公众号排版成品 (.html)', color: '#0891b2' },
+  图片: { label: '图片', icon: 'image', desc: 'AI 成品海报与配图', color: '#ea580c' },
 };
+function folderLabel(folder: string): string {
+  return (FOLDER_META as Record<string, { label: string }>)[folder]?.label || folder;
+}
 
 type LibraryStatus = { rootDir: string | null; missingFolders: ('选题' | '创意' | '洗稿' | '排版' | '图片')[]; ready: boolean; files: LibFile[] };
 
@@ -155,7 +158,7 @@ export default function Sucai() {
     { id: 'overview', label: '统计概览', icon: 'layers' },
     ...FOLDERS.map((f) => ({
       id: f as SucaiTab,
-      label: f,
+      label: FOLDER_META[f].label,
       icon: 'folder',
       count: lib.filter((file) => file.folder === f).length,
     })),
@@ -179,7 +182,7 @@ export default function Sucai() {
             本地素材库
           </button>
           <span className="sep">/</span>
-          <b>{tab === 'overview' ? '统计概览' : tab}</b>
+          <b>{tab === 'overview' ? '统计概览' : folderLabel(tab)}</b>
           <span className="sucai-total">共 {lib.length} 个文件</span>
           <div className="spacer" />
           <Button size="sm" variant="bordered" className="topic-outline-button" onPress={() => void refresh(true)}>
@@ -236,7 +239,7 @@ export default function Sucai() {
                       <strong className={`sucai-kpi-val ${todayTotal > 0 ? 'accent' : ''}`}>
                         {todayTotal > 0 ? `+${todayTotal}` : '0'}
                       </strong>
-                      <span className="tiny">{todayTotal > 0 ? '今日已有新素材归档' : '今日暂无新增文件'}</span>
+                      <span className="tiny">{todayTotal > 0 ? '今日已有新素材存入' : '今日暂无新增文件'}</span>
                     </div>
                     <div className="sucai-kpi-card">
                       <span className="sucai-kpi-label">本地占用空间</span>
@@ -266,7 +269,7 @@ export default function Sucai() {
                                 <Icon name={meta.icon} className="ic" size={18} />
                               </span>
                               <div className="sucai-folder-title">
-                                <strong>{folder}</strong>
+                                <strong>{meta.label}</strong>
                                 <span className="tiny">{meta.desc}</span>
                               </div>
                               <span className={`sucai-today-badge ${todayCount > 0 ? 'has-new' : ''}`}>
@@ -301,7 +304,7 @@ export default function Sucai() {
                   <div className="sucai-recent-section">
                     <div className="sucai-recent-head">
                       <b>最近更新</b>
-                      <span className="tiny">最新 6 条本地归档文件，点击即可查看</span>
+                      <span className="tiny">最新 6 条素材库文件，点击即可查看</span>
                     </div>
                     {recentFiles.length ? (
                       <div className="finder-list">
@@ -326,7 +329,7 @@ export default function Sucai() {
                                 <span className={`finder-file-icon ${badgeKind}`}>{badgeLetter}</span>
                                 <span>{file.name}</span>
                               </span>
-                              <span>{file.folder}</span>
+                              <span>{folderLabel(file.folder)}</span>
                               <span>{modifiedText(file.modifiedAt)}</span>
                               <span>{sizeText(file.size)}</span>
                             </button>
@@ -336,7 +339,7 @@ export default function Sucai() {
                     ) : (
                       <div className="sucai-empty" style={{ padding: '28px 16px' }}>
                         <Icon name="archive" className="ic" size={26} />
-                        <div>素材库暂无文件，去选题、创意、洗稿、排版或出图模块导出即可同步展示</div>
+                        <div>素材库暂无文件，去选题、借势、改写、排版或出图模块点「存素材库」即可同步展示</div>
                       </div>
                     )}
                   </div>

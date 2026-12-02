@@ -10,6 +10,12 @@ import {
 import { api } from '../api/client';
 import { Icon } from '../icons';
 import { useToastMsg } from '../lib/ui';
+import { readLocalDocumentText } from '../lib/mediaExtract';
+import {
+  LibraryImportModal,
+  RecordImportModal,
+  type ImportRecordItem,
+} from '../components/ImportModals';
 import {
   WECHAT_THEMES,
   WECHAT_THEME_GROUPS,
@@ -243,7 +249,9 @@ export default function Paiban() {
   );
   const [assetFilter, setAssetFilter] = useState<'all' | 'library' | 'upload'>('all');
   const [libThumbMap, setLibThumbMap] = useState<Record<string, string>>({});
-  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [xigaoModalOpen, setXigaoModalOpen] = useState(false);
+  const [creativeModalOpen, setCreativeModalOpen] = useState(false);
+  const [libModalOpen, setLibModalOpen] = useState(false);
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [insertAsGallery, setInsertAsGallery] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
@@ -367,10 +375,62 @@ export default function Paiban() {
   }, []);
 
   const libImages = useMemo(() => lib.filter((f) => f.folder === '图片' && f.kind === 'i'), [lib]);
-  const libDocs = useMemo(
-    () => lib.filter((f) => (f.folder === '洗稿' || f.folder === '创意') && f.kind === 'w'),
-    [lib],
-  );
+  const xigaoImportItems = useMemo<ImportRecordItem[]>(() => {
+    const items: ImportRecordItem[] = [];
+    if (xigaoOut.trim()) {
+      items.push({
+        id: '__current_xigao__',
+        title: '当前「改写」最新输出',
+        content: xigaoOut.trim(),
+        subtitle: '当前改写工作台实时内容',
+        badge: '最新',
+      });
+    }
+    for (const rec of xigaoTable) {
+      items.push({
+        id: rec.id,
+        title: rec.title,
+        content: rec.content,
+        subtitle: `${rec.platform} · ${rec.date}`,
+      });
+    }
+    return items;
+  }, [xigaoOut, xigaoTable]);
+
+  const creativeImportItems = useMemo<ImportRecordItem[]>(() => {
+    const items: ImportRecordItem[] = [];
+    if (creativeOut.trim()) {
+      items.push({
+        id: '__current_creative__',
+        title: creativeTitle || '当前「借势」最新输出',
+        content: creativeOut.trim(),
+        subtitle: '当前借势工作台实时内容',
+        badge: '最新',
+      });
+    }
+    for (const rec of creativeTable) {
+      items.push({
+        id: rec.id,
+        title: rec.title,
+        content: rec.content,
+        subtitle: `${rec.date} · 参考：${rec.hotTitle || '借势表'}`,
+      });
+    }
+    return items;
+  }, [creativeOut, creativeTitle, creativeTable]);
+
+  async function onLocalDocUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const text = await readLocalDocumentText(f);
+      if (!text.trim()) throw new Error('文件内容为空');
+      importRawContent(f.name.replace(/\.[^.]+$/, ''), text, `本地导入 · ${f.name}`);
+    } catch (err: any) {
+      toast(err?.message || '本地导入失败', 'danger');
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -869,7 +929,7 @@ export default function Paiban() {
         ...(top ? { themeId: top.theme.id } : {}),
       });
       setEditorTab('source');
-      setImportModalOpen(false);
+      setLibModalOpen(false);
       toast(`已导入「${cleanTitle}」，并推荐「${top?.theme.name || activeTheme.name}」主题`, 'success');
     } catch (e: any) {
       toast(e?.message || '读取素材库文档失败', 'danger');
@@ -890,7 +950,9 @@ export default function Paiban() {
       ...(top ? { themeId: top.theme.id } : {}),
     });
     setEditorTab('source');
-    setImportModalOpen(false);
+    setXigaoModalOpen(false);
+    setCreativeModalOpen(false);
+    setLibModalOpen(false);
     toast(`已导入「${title || sourceLabel}」`, 'success');
   }
 
@@ -935,7 +997,7 @@ export default function Paiban() {
   async function runAiPaiban(freeDesign = false) {
     const raw = (paiban.sourceText || paiban.formattedMd).trim();
     if (!raw) {
-      toast('请先输入正文，或从「洗稿 / 创意 / 素材库」导入文稿', 'warning');
+      toast('请先输入正文，或从「改写表 / 借势表 / 素材库 / 本地」导入文稿', 'warning');
       return;
     }
     pushUndoSnapshot(true);
@@ -1083,7 +1145,7 @@ export default function Paiban() {
 
   async function handleArchiveHtml() {
     if (!activeMarkdown.trim()) {
-      toast('当前还没有可归档的排版内容', 'warning');
+      toast('当前还没有可保存的排版内容', 'warning');
       return;
     }
     setArchiving(true);
@@ -1092,7 +1154,7 @@ export default function Paiban() {
       const fullHtml = buildStandaloneWechatHtml(title, rendered.html, activeTheme, paiban.darkPreview);
       const fileLabel = `${title}-${activeTheme.name}`;
       await exportHtmlToLib(fileLabel, fullHtml);
-      toast(`已归档至素材库 · 排版 / ${fileLabel}.html`, 'success');
+      toast(`已存素材库 · 排版 / ${fileLabel}.html`, 'success');
     } catch (e: any) {
       toast(e?.message || '请先在素材库设置本地目录', 'warning');
     } finally {
@@ -1696,20 +1758,41 @@ export default function Paiban() {
             size="sm"
             variant="bordered"
             className="topic-outline-button"
-            onPress={() => setImportModalOpen(true)}
+            onPress={() => setXigaoModalOpen(true)}
           >
-            <Icon name="upload" className="ic" size={14} /> 导入洗稿 / 创意 / 素材库
+            <Icon name="pen" className="ic" size={13} /> 改写表
           </Button>
-          {xigaoOut && (
-            <Button
-              size="sm"
-              variant="flat"
-              color="primary"
-              onPress={() => importRawContent('最新洗稿文案', xigaoOut, '来自洗稿模块')}
-            >
-              <Icon name="pen" className="ic" size={14} /> 导入最新洗稿
-            </Button>
-          )}
+          <Button
+            size="sm"
+            variant="bordered"
+            className="topic-outline-button"
+            onPress={() => setCreativeModalOpen(true)}
+          >
+            <Icon name="spark" className="ic" size={13} /> 借势表
+          </Button>
+          <Button
+            size="sm"
+            variant="bordered"
+            className="topic-outline-button"
+            onPress={() => setLibModalOpen(true)}
+          >
+            <Icon name="archive" className="ic" size={13} /> 素材库
+          </Button>
+          <Button
+            as="label"
+            size="sm"
+            variant="bordered"
+            className="topic-outline-button"
+            style={{ cursor: 'pointer' }}
+          >
+            <Icon name="upload" className="ic" size={13} /> 本地导入
+            <input
+              type="file"
+              accept=".docx,.xlsx,.txt,.md,text/plain"
+              style={{ display: 'none' }}
+              onChange={onLocalDocUpload}
+            />
+          </Button>
           {paiban.sourceLabel && <span className="paiban-source-pill">{paiban.sourceLabel}</span>}
         </div>
 
@@ -1722,7 +1805,7 @@ export default function Paiban() {
             isLoading={archiving}
             onPress={() => void handleArchiveHtml()}
           >
-            <Icon name="archive" className="ic" size={14} /> 归档素材库
+            <Icon name="archive" className="ic" size={14} /> 存素材库
           </Button>
           <Button
             size="sm"
@@ -2103,11 +2186,17 @@ export default function Paiban() {
                 <Icon name="layout" className="ic" size={38} />
                 <h4>新媒体公众号排版</h4>
                 <p>
-                  导入「洗稿 / 创意 / 素材库」文稿，选择契合推荐主题或「AI 自由设计」一键排版，复制即贴进公众号后台。
+                  从「改写表 / 借势表 / 素材库 / 本地」导入内容，选择契合推荐主题或「AI 自由设计」一键排版，复制即贴进公众号后台。
                 </p>
-                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-                  <Button size="sm" color="primary" onPress={() => setImportModalOpen(true)}>
-                    导入文稿
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 }}>
+                  <Button size="sm" variant="bordered" className="topic-outline-button" onPress={() => setXigaoModalOpen(true)}>
+                    <Icon name="pen" className="ic" size={13} /> 改写表
+                  </Button>
+                  <Button size="sm" variant="bordered" className="topic-outline-button" onPress={() => setCreativeModalOpen(true)}>
+                    <Icon name="spark" className="ic" size={13} /> 借势表
+                  </Button>
+                  <Button size="sm" color="primary" onPress={() => setLibModalOpen(true)}>
+                    <Icon name="archive" className="ic" size={13} /> 素材库
                   </Button>
                 </div>
               </div>
@@ -2276,134 +2365,38 @@ export default function Paiban() {
         </ModalContent>
       </Modal>
 
-      {/* 多源文稿导入弹窗（洗稿 / 创意 / 本地素材库 Word） */}
-      <Modal isOpen={importModalOpen} onOpenChange={setImportModalOpen} size="2xl" scrollBehavior="inside">
-        <ModalContent>
-          {(onClose) => (
-            <>
-              <ModalHeader>导入文稿到新媒体排版</ModalHeader>
-              <ModalBody style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div>
-                  <div className="paiban-modal-sec-title">来自洗稿模块</div>
-                  {!xigaoOut && xigaoTable.length === 0 ? (
-                    <div className="tiny" style={{ color: 'var(--text-3)' }}>
-                      暂无洗稿记录，可先在「洗稿」页生成文案后一键导入。
-                    </div>
-                  ) : (
-                    <div className="paiban-import-list">
-                      {xigaoOut && (
-                        <button
-                          type="button"
-                          className="paiban-import-item"
-                          onClick={() => importRawContent('当前洗稿文案', xigaoOut, '来自洗稿模块')}
-                        >
-                          <div>
-                            <strong>当前洗稿输出文案（最新）</strong>
-                            <span>{xigaoOut.slice(0, 72)}…</span>
-                          </div>
-                          <span className="paiban-import-action">导入</span>
-                        </button>
-                      )}
-                      {xigaoTable.map((rec) => (
-                        <button
-                          key={rec.id}
-                          type="button"
-                          className="paiban-import-item"
-                          onClick={() => importRawContent(rec.title, rec.content, `来自洗稿表 · ${rec.date}`)}
-                        >
-                          <div>
-                            <strong>{rec.title}</strong>
-                            <span>
-                              {rec.platform} · {rec.date} · {rec.content.slice(0, 56)}…
-                            </span>
-                          </div>
-                          <span className="paiban-import-action">导入</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+      {/* 全站统一样式的分源导入弹窗 */}
+      <RecordImportModal
+        isOpen={xigaoModalOpen}
+        onClose={() => setXigaoModalOpen(false)}
+        title="改写表"
+        description="选择一条改写内容导入到排版工作台"
+        emptyText="改写表暂无可导入内容，可先在「改写」模块生成内容"
+        items={xigaoImportItems}
+        onSelect={(item) => importRawContent(item.title, item.content, `来自改写 · ${item.title}`)}
+      />
 
-                <div>
-                  <div className="paiban-modal-sec-title">来自创意模块</div>
-                  {!creativeOut && creativeTable.length === 0 ? (
-                    <div className="tiny" style={{ color: 'var(--text-3)' }}>
-                      暂无创意文案记录。
-                    </div>
-                  ) : (
-                    <div className="paiban-import-list">
-                      {creativeOut && (
-                        <button
-                          type="button"
-                          className="paiban-import-item"
-                          onClick={() =>
-                            importRawContent(creativeTitle || '当前创意文案', creativeOut, '来自创意模块')
-                          }
-                        >
-                          <div>
-                            <strong>{creativeTitle || '当前创意输出文案'}</strong>
-                            <span>{creativeOut.slice(0, 72)}…</span>
-                          </div>
-                          <span className="paiban-import-action">导入</span>
-                        </button>
-                      )}
-                      {creativeTable.map((rec) => (
-                        <button
-                          key={rec.id}
-                          type="button"
-                          className="paiban-import-item"
-                          onClick={() => importRawContent(rec.title, rec.content, `来自创意表 · ${rec.date}`)}
-                        >
-                          <div>
-                            <strong>{rec.title}</strong>
-                            <span>
-                              {rec.date} · {rec.content.slice(0, 56)}…
-                            </span>
-                          </div>
-                          <span className="paiban-import-action">导入</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+      <RecordImportModal
+        isOpen={creativeModalOpen}
+        onClose={() => setCreativeModalOpen(false)}
+        title="借势表"
+        description="选择一条借势内容导入到排版工作台"
+        emptyText="借势表暂无可导入内容，可先在「借势」模块生成内容"
+        items={creativeImportItems}
+        onSelect={(item) => importRawContent(item.title, item.content, `来自借势 · ${item.title}`)}
+      />
 
-                <div>
-                  <div className="paiban-modal-sec-title">来自本地素材库（.docx 文档）</div>
-                  {libDocs.length === 0 ? (
-                    <div className="tiny" style={{ color: 'var(--text-3)' }}>
-                      本地素材库暂未扫描到洗稿/创意 Word 文档。
-                    </div>
-                  ) : (
-                    <div className="paiban-import-list">
-                      {libDocs.slice(0, 12).map((doc) => (
-                        <button
-                          key={`${doc.folder}/${doc.name}`}
-                          type="button"
-                          className="paiban-import-item"
-                          onClick={() => void importDocFromLibrary(doc)}
-                        >
-                          <div>
-                            <strong>{doc.name}</strong>
-                            <span>
-                              {doc.folder} · {doc.date}
-                            </span>
-                          </div>
-                          <span className="paiban-import-action">读取并导入</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </ModalBody>
-              <ModalFooter>
-                <Button variant="light" onPress={onClose}>
-                  关闭
-                </Button>
-              </ModalFooter>
-            </>
-          )}
-        </ModalContent>
-      </Modal>
+      <LibraryImportModal
+        isOpen={libModalOpen}
+        onClose={() => setLibModalOpen(false)}
+        files={lib}
+        allowedKinds={['w', 'x']}
+        excludeFolders={['图片', '排版', '选题']}
+        defaultFolder="洗稿"
+        title="素材库"
+        description="按文件夹目录浏览并选择素材库中的文稿或分镜表"
+        onSelect={(doc) => void importDocFromLibrary(doc)}
+      />
 
       {/* 38 套完整主题画廊弹窗 */}
       <Modal isOpen={galleryModalOpen} onOpenChange={setGalleryModalOpen} size="4xl" scrollBehavior="inside">

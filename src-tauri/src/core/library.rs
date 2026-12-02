@@ -354,6 +354,264 @@ pub fn build_topics_xlsx_bytes(topics: &[LibTopic]) -> Result<Vec<u8>, String> {
     wb.save_to_buffer().map_err(|e| format!("生成 Excel 失败：{e}"))
 }
 
+fn split_md_row(line: &str) -> Vec<String> {
+    let trimmed = line.trim().trim_start_matches('|').trim_end_matches('|');
+    trimmed.split('|').map(|c| c.trim().to_string()).collect()
+}
+
+fn is_md_divider(line: &str) -> bool {
+    let t = line.trim();
+    t.contains('|')
+        && t.contains('-')
+        && t.chars()
+            .all(|c| c == '|' || c == '-' || c == ':' || c.is_whitespace())
+}
+
+/// 将分镜脚本（顶部定位/资产说明 + Markdown 分镜表格）构建为高可读性的 .xlsx 字节
+pub fn build_script_xlsx_bytes(content: &str) -> Result<Vec<u8>, String> {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut meta_lines: Vec<String> = Vec::new();
+    let mut headers: Vec<String> = Vec::new();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+
+    let mut i = 0;
+    while i < lines.len() {
+        let cur = lines[i];
+        if i + 1 < lines.len() && cur.contains('|') && is_md_divider(lines[i + 1]) {
+            if headers.is_empty() {
+                headers = split_md_row(cur);
+            }
+            i += 2;
+            while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
+                rows.push(split_md_row(lines[i]));
+                i += 1;
+            }
+            continue;
+        }
+        let trimmed = cur.trim();
+        if !trimmed.is_empty() {
+            meta_lines.push(trimmed.to_string());
+        }
+        i += 1;
+    }
+
+    let mut wb = Workbook::new();
+    let ws = wb.add_worksheet();
+    ws.set_name("分镜脚本").map_err(|e| e.to_string())?;
+
+    let header_fmt = Format::new().set_bold().set_text_wrap();
+    let cell_fmt = Format::new().set_text_wrap();
+    let meta_fmt = Format::new().set_text_wrap();
+
+    let mut cursor_row: u32 = 0;
+
+    if headers.is_empty() {
+        // 兜底：无标准 Markdown 表格时按段落逐行写入
+        ws.set_column_width(0, 12.0).map_err(|e| e.to_string())?;
+        ws.set_column_width(1, 90.0).map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 0, "序号", &header_fmt)
+            .map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 1, "分镜脚本内容", &header_fmt)
+            .map_err(|e| e.to_string())?;
+        for (idx, line) in meta_lines.iter().enumerate() {
+            let r = (idx + 1) as u32;
+            ws.write_number(r, 0, (idx + 1) as f64)
+                .map_err(|e| e.to_string())?;
+            ws.write_string_with_format(r, 1, line, &cell_fmt)
+                .map_err(|e| e.to_string())?;
+        }
+        return wb.save_to_buffer().map_err(|e| format!("生成分镜 Excel 失败：{e}"));
+    }
+
+    // 列宽根据常见分镜列名智能分配
+    for (col, h) in headers.iter().enumerate() {
+        let width = if h.contains("镜头") && h.len() <= 12 {
+            14.0
+        } else if h.contains("时长") || h.contains("秒") {
+            15.0
+        } else if h.contains("字幕") || h.contains("音效") {
+            24.0
+        } else {
+            34.0
+        };
+        ws.set_column_width(col as u16, width)
+            .map_err(|e| e.to_string())?;
+    }
+
+    // 写入表头与分镜行
+    for (col, h) in headers.iter().enumerate() {
+        ws.write_string_with_format(cursor_row, col as u16, h, &header_fmt)
+            .map_err(|e| e.to_string())?;
+    }
+    cursor_row += 1;
+
+    for r in &rows {
+        for (col, cell) in r.iter().enumerate() {
+            ws.write_string_with_format(cursor_row, col as u16, cell, &cell_fmt)
+                .map_err(|e| e.to_string())?;
+        }
+        cursor_row += 1;
+    }
+
+    // 若顶部存在主题/视觉资产元数据，放在独立「风格与资产」工作表，同时保持 sheet1 表格纯洁易读
+    if !meta_lines.is_empty() {
+        let ws_meta = wb.add_worksheet();
+        ws_meta.set_name("风格与资产").map_err(|e| e.to_string())?;
+        ws_meta.set_column_width(0, 96.0).map_err(|e| e.to_string())?;
+        ws_meta
+            .write_string_with_format(0, 0, "视频定位与核心视觉资产说明", &header_fmt)
+            .map_err(|e| e.to_string())?;
+        for (idx, line) in meta_lines.iter().enumerate() {
+            ws_meta
+                .write_string_with_format((idx + 1) as u32, 0, line, &meta_fmt)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+
+    wb.save_to_buffer()
+        .map_err(|e| format!("生成分镜 Excel 失败：{e}"))
+}
+
+fn unescape_xml_entities(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+}
+
+fn col_letters_to_index(cell_ref: &str) -> Option<usize> {
+    let mut col: usize = 0;
+    let mut found = false;
+    for ch in cell_ref.chars() {
+        if ch.is_ascii_alphabetic() {
+            found = true;
+            col = col * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1);
+        } else {
+            break;
+        }
+    }
+    if found && col > 0 { Some(col - 1) } else { None }
+}
+
+/// 零外部依赖解析 .xlsx（标准 OpenXML zip）并还原为清晰的 Markdown 源码
+pub fn parse_xlsx_bytes(bytes: &[u8]) -> Result<String, String> {
+    if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
+        return Err("Excel 文件为空或超过 20 MB 限制".into());
+    }
+    let reader = Cursor::new(bytes);
+    let mut archive = ZipArchive::new(reader)
+        .map_err(|_| "Excel 解析失败，请确认文件为未加密的标准 .xlsx".to_string())?;
+
+    // 1. 读取 sharedStrings.xml（若存在）
+    let mut shared: Vec<String> = Vec::new();
+    if let Ok(mut ss_file) = archive.by_name("xl/sharedStrings.xml") {
+        let mut xml = String::new();
+        let _ = ss_file.read_to_string(&mut xml);
+        let re_si = Regex::new(r"(?s)<si[^>]*>(.*?)</si>").unwrap();
+        let re_t = Regex::new(r"(?s)<t[^>]*>(.*?)</t>").unwrap();
+        for cap in re_si.captures_iter(&xml) {
+            let inner = &cap[1];
+            let mut txt = String::new();
+            for tc in re_t.captures_iter(inner) {
+                txt.push_str(&unescape_xml_entities(&tc[1]));
+            }
+            shared.push(txt);
+        }
+    }
+
+    let parse_sheet_xml = |xml: &str| -> Vec<Vec<String>> {
+        let re_row = Regex::new(r"(?s)<row[^>]*>(.*?)</row>").unwrap();
+        let re_cell = Regex::new(r#"(?s)<c\b([^>]*)>(.*?)</c>"#).unwrap();
+        let re_ref = Regex::new(r#"r="([A-Za-z]+[0-9]+)""#).unwrap();
+        let re_type = Regex::new(r#"t="([^"]+)""#).unwrap();
+        let re_v = Regex::new(r"(?s)<v[^>]*>(.*?)</v>").unwrap();
+        let re_t = Regex::new(r"(?s)<t[^>]*>(.*?)</t>").unwrap();
+
+        let mut table: Vec<Vec<String>> = Vec::new();
+        for rcap in re_row.captures_iter(xml) {
+            let r_inner = &rcap[1];
+            let mut row_cells: Vec<String> = Vec::new();
+            for ccap in re_cell.captures_iter(r_inner) {
+                let attrs = &ccap[1];
+                let body = &ccap[2];
+                let col_idx = re_ref
+                    .captures(attrs)
+                    .and_then(|m| col_letters_to_index(&m[1]))
+                    .unwrap_or(row_cells.len());
+                let ctype = re_type.captures(attrs).map(|m| m[1].to_string()).unwrap_or_default();
+                let val = if ctype == "s" {
+                    re_v.captures(body)
+                        .and_then(|m| m[1].trim().parse::<usize>().ok())
+                        .and_then(|idx| shared.get(idx).cloned())
+                        .unwrap_or_default()
+                } else if ctype == "inlineStr" {
+                    let mut s = String::new();
+                    for tc in re_t.captures_iter(body) {
+                        s.push_str(&unescape_xml_entities(&tc[1]));
+                    }
+                    s
+                } else {
+                    re_v.captures(body)
+                        .map(|m| unescape_xml_entities(&m[1]))
+                        .unwrap_or_default()
+                };
+                if row_cells.len() <= col_idx {
+                    row_cells.resize(col_idx + 1, String::new());
+                }
+                row_cells[col_idx] = val.replace('\r', "").replace('\n', " ").trim().to_string();
+            }
+            if row_cells.iter().any(|c| !c.is_empty()) {
+                table.push(row_cells);
+            }
+        }
+        table
+    };
+
+    // 2. 收集 sheet2（若有「风格与资产」说明）和 sheet1（主分镜表）
+    let mut blocks: Vec<String> = Vec::new();
+    if let Ok(mut s2) = archive.by_name("xl/worksheets/sheet2.xml") {
+        let mut xml = String::new();
+        if s2.read_to_string(&mut xml).is_ok() {
+            let meta_rows = parse_sheet_xml(&xml);
+            let lines: Vec<String> = meta_rows
+                .into_iter()
+                .skip(1)
+                .map(|r| r.join(" ").trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !lines.is_empty() {
+                blocks.push(lines.join("\n"));
+            }
+        }
+    }
+
+    let mut s1 = archive
+        .by_name("xl/worksheets/sheet1.xml")
+        .map_err(|_| "Excel 文件缺少主工作表（xl/worksheets/sheet1.xml）".to_string())?;
+    let mut s1_xml = String::new();
+    s1.read_to_string(&mut s1_xml)
+        .map_err(|e| format!("读取 Excel 工作表失败：{e}"))?;
+    let rows = parse_sheet_xml(&s1_xml);
+    if rows.is_empty() {
+        return Err("Excel 表格内容为空".into());
+    }
+    let col_count = rows.iter().map(|r| r.len()).max().unwrap_or(1);
+    let mut md_lines: Vec<String> = Vec::new();
+    for (idx, mut r) in rows.into_iter().enumerate() {
+        r.resize(col_count, String::new());
+        let escaped: Vec<String> = r.into_iter().map(|c| c.replace('|', "｜")).collect();
+        md_lines.push(format!("| {} |", escaped.join(" | ")));
+        if idx == 0 {
+            let sep: Vec<&str> = (0..col_count).map(|_| "---").collect();
+            md_lines.push(format!("| {} |", sep.join(" | ")));
+        }
+    }
+    blocks.push(md_lines.join("\n"));
+    Ok(blocks.join("\n\n"))
+}
+
 pub fn export_file(payload: ExportPayload) -> Result<LibraryStatus, String> {
     if !FOLDERS.contains(&payload.folder.as_str()) {
         return Err("无效的素材库分类目录".into());
@@ -386,7 +644,13 @@ pub fn export_file(payload: ExportPayload) -> Result<LibraryStatus, String> {
             fs::write(&full, bytes).map_err(|e| format!("保存图片失败：{e}"))?;
         }
         "x" => {
-            let bytes = build_topics_xlsx_bytes(payload.topics.as_deref().unwrap_or(&[]))?;
+            let bytes = if payload.topics.as_ref().map(|v| !v.is_empty()).unwrap_or(false) {
+                build_topics_xlsx_bytes(payload.topics.as_deref().unwrap_or(&[]))?
+            } else if let Some(content) = payload.content.as_deref().filter(|s| !s.trim().is_empty()) {
+                build_script_xlsx_bytes(content)?
+            } else {
+                build_topics_xlsx_bytes(&[])?
+            };
             fs::write(&full, bytes).map_err(|e| format!("保存 Excel 失败：{e}"))?;
         }
         "w" => {
@@ -421,7 +685,11 @@ pub fn resolve_file_path(folder: &str, name: &str) -> Result<PathBuf, String> {
 pub fn read_library_word(folder: &str, name: &str) -> Result<String, String> {
     let full = resolve_file_path(folder, name)?;
     let bytes = fs::read(&full).map_err(|e| format!("读取文件失败：{e}"))?;
-    parse_docx_bytes(&bytes)
+    if name.to_lowercase().ends_with(".xlsx") {
+        parse_xlsx_bytes(&bytes)
+    } else {
+        parse_docx_bytes(&bytes)
+    }
 }
 
 pub fn open_or_reveal_file(folder: &str, name: &str, reveal: bool) -> Result<(), String> {
@@ -494,5 +762,17 @@ mod tests {
         let bytes = build_topics_xlsx_bytes(&topics).expect("build xlsx");
         assert!(bytes.len() > 500);
         assert_eq!(&bytes[..2], b"PK");
+    }
+
+    #[test]
+    fn script_xlsx_roundtrip_preserves_table_and_meta() {
+        let sample = "## 视频定位\n风格：电影暖调胶片\n核心人物：咖啡师女生\n\n| 镜头 | 时长（秒） | 画面与景别描述 | 配音 / 口播文案 |\n| --- | --- | --- | --- |\n| 镜头一 | 0-3s（3秒） | 特写手冲咖啡滴落 | 每天清晨这三分钟最重要 |\n| 镜头二 | 3-8s（5秒） | 中景人物抬头微笑 | 好豆子只需要慢慢等 |";
+        let bytes = build_script_xlsx_bytes(sample).expect("build script xlsx");
+        assert_eq!(&bytes[..2], b"PK");
+        let parsed = parse_xlsx_bytes(&bytes).expect("parse script xlsx");
+        assert!(parsed.contains("电影暖调胶片"));
+        assert!(parsed.contains("镜头一"));
+        assert!(parsed.contains("特写手冲咖啡滴落"));
+        assert!(parsed.contains("好豆子只需要慢慢等"));
     }
 }

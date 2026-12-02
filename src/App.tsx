@@ -13,6 +13,7 @@ import Xigao from './views/Xigao';
 import Tishici from './views/Tishici';
 import Chutu from './views/Chutu';
 import Paiban from './views/Paiban';
+import Huabu from './views/Huabu';
 import Sucai from './views/Sucai';
 import Settings from './views/Settings';
 import appIcon from './assets/app-icon.png';
@@ -26,13 +27,14 @@ const NAV = [
     icon: 'layers',
     group: [
       { id: 'xuanti', label: '选题', icon: 'target' },
-      { id: 'chuangyi', label: '创意', icon: 'spark' },
-      { id: 'xigao', label: '洗稿', icon: 'pen' },
+      { id: 'chuangyi', label: '借势', icon: 'spark' },
+      { id: 'xigao', label: '改写', icon: 'pen' },
       { id: 'tishici', label: '提示词', icon: 'wand' },
       { id: 'chutu', label: '出图', icon: 'image' },
       { id: 'paiban', label: '排版', icon: 'layout' },
     ],
   },
+  { id: 'huabu', label: '画布', icon: 'canvas' },
   { id: 'sucai', label: '素材库', icon: 'archive' },
   { id: 'settings', label: '设置', icon: 'settings' },
 ];
@@ -41,11 +43,12 @@ const TITLES: Record<string, string> = {
   home: '首页',
   rili: '营销日历',
   xuanti: '选题',
-  chuangyi: '创意',
-  xigao: '洗稿',
+  chuangyi: '借势',
+  xigao: '改写',
   tishici: '提示词生成',
   chutu: '出图',
   paiban: '新媒体排版',
+  huabu: '无限画布',
   sucai: '素材库',
   settings: '设置',
 };
@@ -68,6 +71,8 @@ function View({ view }: { view: string }) {
       return <Chutu />;
     case 'paiban':
       return <Paiban />;
+    case 'huabu':
+      return <Huabu />;
     case 'sucai':
       return <Sucai />;
     case 'settings':
@@ -387,8 +392,8 @@ export default function App() {
           <div className="crumbs">{crumbs}</div>
           <div className="spacer" />
         </header>
-        <main className="view">
-          <PageTransition viewKey={view} className="motion-page-stage">
+        <main className={`view ${view === 'huabu' ? 'view-canvas' : ''}`}>
+          <PageTransition viewKey={view} className={`motion-page-stage ${view === 'huabu' ? 'motion-page-stage-canvas' : ''}`}>
             <View view={view} />
           </PageTransition>
         </main>

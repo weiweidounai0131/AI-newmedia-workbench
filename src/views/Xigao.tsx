@@ -1,11 +1,18 @@
-import { useEffect, useState, Fragment } from 'react';
-import { Button, Textarea, Input, Chip, Checkbox, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Spinner } from '@heroui/react';
-import { useApp, setXigao, setSettings, exportTextToLib, addXigaoTableRecord, clearXigaoTable, importToPaiban } from '../store/appStore';
+import { useEffect, useMemo, useRef, useState, Fragment } from 'react';
+import { Button, Textarea, Input, Chip, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Spinner } from '@heroui/react';
+import { useApp, setXigao, setSettings, exportTextToLib, addXigaoTableRecord, clearXigaoTable, importToPaiban, openCanvasAiWithScript, type LibFile, type Topic } from '../store/appStore';
 import { api } from '../api/client';
 import { Icon } from '../icons';
 import { ActivePill, AiStreamBox, SpringProgress } from '../motion';
 import { copyText, useToastMsg } from '../lib/ui';
 import { extractHttpUrl } from '../lib/link';
+import {
+  compressImageFile,
+  extractVideoFrames,
+  parseMarkdownWithTables,
+  readLocalDocumentText,
+} from '../lib/mediaExtract';
+import { LibraryImportModal, TopicImportModal } from '../components/ImportModals';
 
 function platformFromLink(link: string): string {
   try {
@@ -30,7 +37,47 @@ function sourceTitle(text: string): string {
     .split(/[。！？!?]/u)[0]
     .replace(/[\\/:*?"<>|]/g, '＿')
     .trim()
-    .slice(0, 36) || '未命名稿件';
+    .slice(0, 36) || '未命名内容';
+}
+
+function extractRewriteTitle(rawOut: string, fallback = ''): string {
+  const cleanTitle = (s: string) =>
+    s
+      .replace(/^[-*#>\s]+/, '')
+      .replace(/\*\*/g, '')
+      .replace(/^(建议标题|视频标题|改写标题|标题|成片标题|主题标题)\s*[：:]\s*/u, '')
+      .replace(/^[「『《【"'"“]+|[」』》】"'"”]+$/gu, '')
+      .replace(/[\\/:*?"<>|]/g, '＿')
+      .trim()
+      .slice(0, 32);
+
+  const lines = (rawOut || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  // 1) 优先找明确的「建议标题：」「标题：」行
+  for (const l of lines.slice(0, 10)) {
+    const stripped = l.replace(/^[-*#>\s]+/, '').replace(/\*\*/g, '');
+    if (/^(建议标题|视频标题|改写标题|成片标题|标题)\s*[：:]/u.test(stripped)) {
+      const t = cleanTitle(stripped);
+      if (t.length >= 2) return t;
+    }
+  }
+  // 2) 次优找「视频主题与风格定位：」的前半句
+  for (const l of lines.slice(0, 8)) {
+    const stripped = l.replace(/^[-*#>\s]+/, '').replace(/\*\*/g, '');
+    if (/^视频主题/u.test(stripped)) {
+      const body = stripped.replace(/^[^：:]+[：:]\s*/u, '').split(/[，,。；;（(]/u)[0] || '';
+      const t = cleanTitle(body);
+      if (t.length >= 2) return t;
+    }
+  }
+  // 3) 兜底跳过 Markdown 表格与元数据标签行，取首行有效正文
+  for (const l of lines.slice(0, 12)) {
+    if (l.startsWith('|') || /^[-:|\s]+$/.test(l)) continue;
+    const stripped = l.replace(/^[-*#>\s]+/, '').replace(/\*\*/g, '');
+    if (/^(核心视觉资产|一、|二、|三、)/u.test(stripped)) continue;
+    const t = cleanTitle(stripped.split(/[。！？!?\n]/u)[0] || '');
+    if (t.length >= 2) return t;
+  }
+  return cleanTitle(fallback) || '未命名内容';
 }
 
 export default function Xigao() {
@@ -38,11 +85,17 @@ export default function Xigao() {
   const settings = useApp((s) => s.settings);
   const xigaoTable = useApp((s) => s.xigaoTable);
   const topics = useApp((s) => s.xuanti.topics);
+  const lib = useApp((s) => s.lib);
   const toast = useToastMsg();
   const [tab, setTab] = useState<'work' | 'lib'>('work');
   const [optimizeHint, setOptimizeHint] = useState('');
   const [topicImportOpen, setTopicImportOpen] = useState(false);
-  const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
+  const [libImportOpen, setLibImportOpen] = useState(false);
+  const docFileRef = useRef<HTMLInputElement>(null);
+  const imgFileRef = useRef<HTMLInputElement>(null);
+  const videoFileRef = useRef<HTMLInputElement>(null);
+  const localMediaBusy = x.localMediaBusy;
+  const localMediaStatus = x.localMediaStatus;
   const [cooldowns, setCooldowns] = useState<Record<string, { expiresAt: number }>>({});
   const [clock, setClock] = useState(Date.now());
   const [wordExporting, setWordExporting] = useState(false);
@@ -130,14 +183,14 @@ export default function Xigao() {
             ? await api.xigaoDouyinSource({ path: task.result.path, title: task.result.title })
             : await api.xigaoXhsSource({ path: task.result.path, title: task.result.title });
           if (stopped) return;
-          if (source.error || !source.sourceId || (isDouyin && !source.feedback)) throw new Error(source.error || '下载完成，但未能导入洗稿工作台');
+          if (source.error || !source.sourceId || (isDouyin && !source.feedback)) throw new Error(source.error || '下载完成，但未能导入改写工作台');
           const successText = isDouyin ? '解析成功：抖音视频已下载，可以开始识别内容' : '解析成功：小红书图片和文案已下载，可以开始识别内容';
           setXigao({
             stage: 'source', recog: '', recogMsg: '', mediaType: isDouyin ? 'video' : 'image', vlModel: '本地解析',
             importTitle: source.title || x.importTitle, sourceId: source.sourceId, sourceFeedback: source.feedback || null,
             parseStatus: 'success', parseStatusText: successText, parseTaskId: '', parseTaskStatus: 'completed', parseTaskError: '', parseModalOpen: false,
           });
-          toast(isDouyin ? '抖音解析成功，已下载视频；现在可以开始洗稿' : '小红书图文解析成功，现在可以开始 AI 识别', 'success');
+          toast(isDouyin ? '抖音解析成功，已下载视频；现在可以开始 AI 识别' : '小红书图文解析成功，现在可以开始 AI 识别', 'success');
         } else if (task.status === 'failed') {
           const message = task.error || (isDouyin ? '抖音视频下载失败' : '小红书图文下载失败');
           setXigao({ parseStatus: 'error', parseStatusText: `解析失败：${message}`, parseTaskStatus: 'failed', parseTaskError: message });
@@ -157,25 +210,264 @@ export default function Xigao() {
   }, [x.parseStatus, x.parseTaskId, x.parseTaskPlatform]);
 
   const isLink = x.mode === 'link';
+  const isMedia = x.mode === 'media';
   const hasOut = !!x.out.trim();
   const linkPlatform = platformFromLink(x.link) || x.platform;
   const linkRemain = Math.max(0, Math.ceil(((cooldowns[linkPlatform]?.expiresAt || 0) - clock) / 1000));
+  const importableLibFiles = useMemo(
+    () => lib.filter((f) => f.kind === 'w' || f.kind === 'i' || (f.kind === 'x' && f.folder !== '选题')),
+    [lib],
+  );
+  const parsedOutSections = useMemo(() => parseMarkdownWithTables(x.out || ''), [x.out]);
+  const outHasTable = useMemo(() => parsedOutSections.some((s) => s.kind === 'table'), [parsedOutSections]);
+  const isVideoModeEffective =
+    x.outputMode === 'script' || (x.outputMode !== 'article' && x.mediaType === 'video');
+  const isScriptOutput = outHasTable || isVideoModeEffective;
 
   async function runRewite(optimize = false, sourceOverride?: string) {
     if (x.rewriteLoading) return toast('AI 改写仍在进行中，请等待完成后再操作', 'warning');
     if (optimize && !optimizeHint.trim()) return toast('请先填写优化意见', 'warning');
     const src = (sourceOverride ?? (optimize ? x.out : x.src)).trim();
-    if (!src) return toast(optimize ? '暂无可优化的洗稿文案' : '请先粘贴原稿件内容', 'warning');
+    if (!src) return toast(optimize ? '暂无可优化的改写内容' : '请先准备待改写的原内容', 'warning');
     setXigao({ rewriteLoading: true });
     try {
-      const r = await api.xigaoRewrite({ source: src, req, optimizeHint: optimize ? optimizeHint.trim() : undefined });
+      const r = await api.xigaoRewrite({
+        source: src,
+        req,
+        optimizeHint: optimize ? optimizeHint.trim() : undefined,
+        sourceKind: x.mediaType || (x.mode === 'link' ? 'link' : 'text'),
+        outputMode: x.outputMode || 'auto',
+      });
       if (r.error) throw new Error(r.error);
-      setXigao({ out: r.out, stage: 'done' });
-      toast(optimize ? '已按意见优化' : '洗稿完成', 'success');
+      const outText = r.out || '';
+      const aiTitle = extractRewriteTitle(outText, x.outTitle || x.importTitle || sourceTitle(x.recog || x.src));
+      setXigao({ out: outText, outTitle: aiTitle, stage: 'done' });
+      toast(optimize ? '已按意见优化' : isVideoModeEffective ? '视频分镜脚本已生成（已自动拟定标题）' : '内容改写完成（已自动拟定标题）', 'success');
     } catch (e: any) {
-      toast(e?.message || '洗稿失败', 'danger');
+      toast(e?.message || '改写失败', 'danger');
     } finally {
       setXigao({ rewriteLoading: false });
+    }
+  }
+
+  async function handleLocalDocUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setXigao({ localMediaBusy: true, localMediaStatus: `正在读取文稿「${file.name}」…` });
+    try {
+      const text = await readLocalDocumentText(file);
+      if (!text) throw new Error('文稿内容为空');
+      setXigao({
+        mode: 'draft',
+        src: text,
+        stage: 'review',
+        recog: text,
+        recogMsg: `已导入本地文稿「${file.name}」，请确认内容并填写改写要求。`,
+        mediaType: file.name.toLowerCase().endsWith('.xlsx') ? 'video' : 'article',
+        vlModel: '本地文稿',
+        importTitle: file.name.replace(/\.[^.]+$/, ''),
+        out: '',
+        localPreviews: [],
+      });
+      toast(`已导入本地文稿「${file.name}」`, 'success');
+    } catch (err: any) {
+      toast(err?.message || '读取文稿失败', 'danger');
+    } finally {
+      setXigao({ localMediaBusy: false, localMediaStatus: '' });
+    }
+  }
+
+  async function handleLocalImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []).slice(0, 6);
+    e.target.value = '';
+    if (!files.length) return;
+    setXigao({
+      mode: 'media',
+      localMediaBusy: true,
+      localMediaStatus: `正在准备 ${files.length} 张图片预览…`,
+    });
+    try {
+      const compressed = await Promise.all(files.map((f) => compressImageFile(f)));
+      const prevParts = x.pendingMediaKind === 'image' ? x.pendingMediaParts : [];
+      const merged = [...prevParts, ...compressed].slice(0, 6);
+      setXigao({
+        mode: 'media',
+        mediaType: 'image',
+        pendingMediaKind: 'image',
+        pendingMediaName:
+          merged.length === 1
+            ? files[0].name
+            : `${files[0].name} 等 ${merged.length} 张图片`,
+        pendingMediaDurationSec: 0,
+        pendingMediaParts: merged,
+        localPreviews: merged.map((c) => c.dataUrl),
+        importTitle: files[0].name.replace(/\.[^.]+$/, ''),
+      });
+      toast(`已上传 ${merged.length} 张图片，确认无误后点击「AI 识别内容」`, 'success');
+    } catch (err: any) {
+      toast(err?.message || '读取图片失败', 'danger');
+    } finally {
+      setXigao({ localMediaBusy: false, localMediaStatus: '' });
+    }
+  }
+
+  async function handleLocalVideoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setXigao({
+      mode: 'media',
+      localMediaBusy: true,
+      localMediaStatus: `正在从视频「${file.name}」提取预览帧…`,
+    });
+    try {
+      const { frames, durationSec } = await extractVideoFrames(file, 6, 960);
+      setXigao({
+        mode: 'media',
+        mediaType: 'video',
+        pendingMediaKind: 'video',
+        pendingMediaName: file.name,
+        pendingMediaDurationSec: Math.round(durationSec),
+        pendingMediaParts: frames,
+        localPreviews: frames.map((f) => f.dataUrl),
+        importTitle: file.name.replace(/\.[^.]+$/, ''),
+        outputMode: 'auto',
+      });
+      toast(`视频已载入（约 ${Math.round(durationSec)}s · ${frames.length} 帧），确认后点击「AI 识别内容」`, 'success');
+    } catch (err: any) {
+      toast(err?.message || '视频解析预览失败', 'danger');
+    } finally {
+      setXigao({ localMediaBusy: false, localMediaStatus: '' });
+    }
+  }
+
+  async function confirmPendingMediaRecognition() {
+    if (!x.pendingMediaParts.length || !x.pendingMediaKind) {
+      return toast('请先上传图片或视频', 'warning');
+    }
+    const isVid = x.pendingMediaKind === 'video';
+    setXigao({
+      mode: 'media',
+      stage: 'recognizing',
+      mediaType: isVid ? 'video' : 'image',
+      recog: '',
+      recogMsg: '',
+      out: '',
+      outTitle: '',
+      localMediaBusy: true,
+      localMediaStatus: isVid
+        ? `AI 正在按视频分镜逻辑深度识别「${x.pendingMediaName}」（${x.pendingMediaParts.length} 帧）…`
+        : `AI 正在用视觉模型识别 ${x.pendingMediaParts.length} 张图片…`,
+    });
+    try {
+      const res = await api.xigaoRecognize({
+        mediaType: isVid ? 'video' : 'image',
+        parts: x.pendingMediaParts.map((c) => ({ type: 'image', data: c.base64, mime: c.mime })),
+      });
+      if (res.error || !res.recog?.trim()) {
+        throw new Error(res.error || (isVid ? '视频识别未返回内容' : '图片识别未返回内容'));
+      }
+      setXigao({
+        stage: 'review',
+        recog: res.recog.trim(),
+        recogMsg: isVid
+          ? `已按视频分镜模式完成识别（${x.pendingMediaName} · 约 ${x.pendingMediaDurationSec}s），改写将自动输出分镜脚本表格与标题。`
+          : `已识别 ${x.pendingMediaParts.length} 张图片，请确认识别内容后改写。`,
+        mediaType: isVid ? 'video' : 'image',
+        vlModel: res.model || (isVid ? '视频识别' : '图片识别'),
+        outputMode: isVid ? 'auto' : x.outputMode,
+      });
+      toast(
+        isVid ? '视频内容识别完成，改写将自动生成分镜脚本表格' : '图片内容识别完成',
+        'success',
+      );
+    } catch (err: any) {
+      setXigao({ stage: 'idle' });
+      toast(
+        err?.message || (isVid ? '视频识别失败，请检查「设置 → 视频识别」配置' : '图片识别失败，请检查「设置 → 图片识别」配置'),
+        'danger',
+      );
+    } finally {
+      setXigao({ localMediaBusy: false, localMediaStatus: '' });
+    }
+  }
+
+  function removePendingPreview(index: number) {
+    const nextParts = x.pendingMediaParts.filter((_, idx) => idx !== index);
+    setXigao({
+      pendingMediaParts: nextParts,
+      localPreviews: nextParts.map((p) => p.dataUrl),
+      ...(nextParts.length === 0 ? { pendingMediaKind: '', pendingMediaName: '', pendingMediaDurationSec: 0 } : {}),
+    });
+  }
+
+  function clearPendingMedia() {
+    setXigao({
+      pendingMediaKind: '',
+      pendingMediaName: '',
+      pendingMediaDurationSec: 0,
+      pendingMediaParts: [],
+      localPreviews: [],
+    });
+  }
+
+  function openLibImport() {
+    if (!importableLibFiles.length) {
+      return toast('素材库暂无可导入的文稿、分镜表或图片', 'warning');
+    }
+    setLibImportOpen(true);
+  }
+
+  async function importLibraryFile(picked: LibFile) {
+    setLibImportOpen(false);
+    setXigao({ localMediaBusy: true });
+    try {
+      if (picked.kind === 'w' || picked.kind === 'x') {
+        setXigao({ localMediaStatus: `正在读取素材库文件「${picked.name}」…` });
+        const res = await api.readLibraryWord(picked.folder, picked.name);
+        if (res.error || !res.text?.trim()) throw new Error(res.error || '读取文件失败');
+        setXigao({
+          mode: 'draft',
+          src: res.text.trim(),
+          stage: 'review',
+          recog: res.text.trim(),
+          recogMsg: `已从素材库导入「${picked.name}」，请确认内容并填写改写要求。`,
+          mediaType: picked.kind === 'x' ? 'video' : 'article',
+          vlModel: picked.kind === 'x' ? '素材库分镜表' : '素材库文稿',
+          importTitle: picked.name.replace(/\.(docx|xlsx)$/i, ''),
+          out: '',
+          localPreviews: [],
+        });
+        toast(`已从素材库导入「${picked.name}」`, 'success');
+      } else {
+        setXigao({
+          mode: 'media',
+          localMediaStatus: `正在载入素材库图片「${picked.name}」…`,
+        });
+        const dataUrl = await api.readLibraryImageDataUrl(picked.folder, picked.name);
+        const comma = dataUrl.indexOf(',');
+        const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+        const mimeMatch = /^data:([^;]+);/i.exec(dataUrl);
+        const item = { dataUrl, base64: b64, mime: mimeMatch ? mimeMatch[1] : 'image/png' };
+        const prevParts = x.pendingMediaKind === 'image' ? x.pendingMediaParts : [];
+        const merged = [...prevParts, item].slice(0, 6);
+        setXigao({
+          mode: 'media',
+          mediaType: 'image',
+          pendingMediaKind: 'image',
+          pendingMediaName: merged.length === 1 ? picked.name : `${picked.name} 等 ${merged.length} 张图片`,
+          pendingMediaDurationSec: 0,
+          pendingMediaParts: merged,
+          localPreviews: merged.map((p) => p.dataUrl),
+          importTitle: picked.name.replace(/\.[^.]+$/, ''),
+        });
+        toast(`已载入素材库图片「${picked.name}」，确认后点击「AI 识别内容」`, 'success');
+      }
+    } catch (err: any) {
+      toast(err?.message || '从素材库导入失败', 'danger');
+    } finally {
+      setXigao({ localMediaBusy: false, localMediaStatus: '' });
     }
   }
 
@@ -236,44 +528,70 @@ export default function Xigao() {
     }
   }
 
-  // 解析成功后点击「开始洗稿」，才调用视觉/文字 AI。
+  // 解析成功后点击「AI 识别内容」，才调用视觉/文字 AI。
   async function runSourceRecognition() {
-    if (!x.sourceId) return toast('请先完成稿件来源检查', 'warning');
+    if (!x.sourceId) return toast('请先完成内容来源解析', 'warning');
     setXigao({ stage: 'recognizing', recog: '', recogMsg: '' });
     try {
       const r = await api.xigaoRecognizeSource(x.sourceId);
       if (r.error) throw new Error(r.error);
-      setXigao({ stage: 'review', recog: r.recog || '', recogMsg: r.message || '', mediaType: r.mediaType || x.mediaType, vlModel: r.model || '', sourceFeedback: r.feedback || x.sourceFeedback });
-      toast('已完成稿件识别，请确认内容后改写', 'success');
+      const isVid = (r.mediaType || x.mediaType) === 'video';
+      setXigao({
+        stage: 'review',
+        recog: r.recog || '',
+        recogMsg:
+          r.message ||
+          (isVid
+            ? '视频内容已按分镜视角识别完成，改写将自动生成专业分镜脚本表格。'
+            : '已完成内容识别，请确认后开始改写。'),
+        mediaType: r.mediaType || x.mediaType,
+        vlModel: r.model || '',
+        sourceFeedback: r.feedback || x.sourceFeedback,
+      });
+      toast(isVid ? '视频内容识别完成，改写将输出分镜脚本表格' : '已完成内容识别，请确认后改写', 'success');
     } catch (e: any) {
       setXigao({ stage: 'source' });
-      toast(e?.message || '稿件识别失败', 'danger');
+      toast(e?.message || '内容识别失败', 'danger');
     }
   }
 
-  // 手动贴入的原稿无需再访问任何平台；统一进入右侧的人工确认与改写步骤，
-  // 保证「洗稿要求」只在确认内容之后填写。
+  // 手动贴入的原内容无需再访问任何平台；统一进入右侧的人工确认与改写步骤。
   function usePastedDraft() {
     const content = x.src.trim();
-    if (!content) return toast('请先粘贴原稿件内容', 'warning');
+    if (!content) return toast('请先粘贴或上传原内容', 'warning');
     setXigao({
-      stage: 'review', recog: content, recogMsg: '原稿件已导入，请校对内容并填写洗稿要求。',
+      stage: 'review', recog: content, recogMsg: '原内容已导入，请校对内容并填写改写要求。',
       mediaType: 'article', vlModel: '手动导入', out: '',
     });
   }
 
-  // 确认识别稿件 → 作为 source 交给 DeepSeek 改写
+  // 确认识别内容 → 交给 AI 改写
   async function confirmAndRewrite() {
     if (!x.recog.trim()) return toast('识别内容为空，无法改写', 'warning');
     await runRewite(false, x.recog);
   }
 
+  const effectiveOutTitle = useMemo(
+    () =>
+      (x.outTitle || '').trim() ||
+      extractRewriteTitle(x.out, x.importTitle || sourceTitle(x.recog || x.src)),
+    [x.outTitle, x.out, x.importTitle, x.recog, x.src],
+  );
+
   async function exportToLibrary() {
-    if (!hasOut) return toast('请先完成洗稿再导出', 'warning');
-    const title = sourceTitle(x.mode === 'link' ? x.recog : x.src);
+    if (!hasOut) return toast('请先完成改写再保存', 'warning');
+    const title = effectiveOutTitle.replace(/[\\/:*?"<>|]/g, '＿').trim() || '未命名内容';
     const link = x.mode === 'link' ? x.link : '';
     const topic = topics.find((item) => item.link === link);
-    const fileName = `洗稿+${title}.docx`;
+    const asExcel = isScriptOutput;
+    const prefix = asExcel ? '分镜脚本+' : '改写+';
+    const ext = asExcel ? '.xlsx' : '.docx';
+    const fileName = `${prefix}${title}${ext}`;
+    const platformLabel =
+      topic?.platform ||
+      platformFromLink(link) ||
+      x.platform ||
+      (x.mode === 'media' ? (x.mediaType === 'video' ? '本地视频' : '本地图片') : '本地导入');
     setWordExporting(true);
     try {
       await exportTextToLib('洗稿', fileName, x.out);
@@ -282,27 +600,43 @@ export default function Xigao() {
         link,
         content: x.out,
         source: topic?.source || '—',
-        platform: topic?.platform || platformFromLink(link) || x.platform || '—',
+        platform: platformLabel,
         fileName,
       });
-      toast(`已导出到素材库 · 洗稿 / ${fileName}`, 'success');
+      toast(`已存素材库并写入改写表 · ${title}`, 'success');
     } catch (error: any) {
-      toast(error?.message || '导出到素材库失败', 'danger');
+      toast(error?.message || '存素材库失败', 'danger');
     } finally {
       setWordExporting(false);
     }
   }
 
-  async function downloadWord(content: string, title: string) {
-    if (!content.trim()) return toast('没有可导出的洗稿内容', 'warning');
+  async function downloadOutput(content: string, title: string, asExcel: boolean) {
+    if (!content.trim()) return toast('没有可导出的改写内容', 'warning');
     setWordExporting(true);
     try {
-      const safe = title.replace(/[\\/:*?"<>|]/g, '_').replace(/\.docx$/i, '').trim() || '未命名稿件';
-      const defaultName = safe.startsWith('洗稿+') ? `${safe}.docx` : `洗稿+${safe}.docx`;
-      const saved = await api.saveWordFile(defaultName, content);
-      if (saved) toast('Word 文档已导出保存', 'success');
+      const safe =
+        title
+          .replace(/[\\/:*?"<>|]/g, '_')
+          .replace(/\.(docx|xlsx)$/i, '')
+          .trim() || '未命名内容';
+      if (asExcel) {
+        const defaultName =
+          safe.startsWith('分镜脚本+') || safe.startsWith('视频脚本+')
+            ? `${safe}.xlsx`
+            : `分镜脚本+${safe}.xlsx`;
+        const saved = await api.saveScriptExcel(defaultName, content);
+        if (saved) toast('分镜脚本 Excel 已导出保存', 'success');
+      } else {
+        const defaultName =
+          safe.startsWith('改写+') || safe.startsWith('洗稿+')
+            ? `${safe}.docx`
+            : `改写+${safe}.docx`;
+        const saved = await api.saveWordFile(defaultName, content);
+        if (saved) toast('Word 文档已导出保存', 'success');
+      }
     } catch (error: any) {
-      toast(error?.message || 'Word 导出失败', 'danger');
+      toast(error?.message || (asExcel ? 'Excel 导出失败' : 'Word 导出失败'), 'danger');
     } finally {
       setWordExporting(false);
     }
@@ -313,14 +647,13 @@ export default function Xigao() {
     .sort((a, b) => Number(b.id.slice(1)) - Number(a.id.slice(1)));
 
   function openTopicImport() {
-    if (!importableTopics.length) return toast('选题表没有可导入的搜索内容，热榜内容请前往「创意」模块使用', 'warning');
-    setSelectedTopicId(importableTopics[0]?.id || null);
+    if (!importableTopics.length) {
+      return toast('选题表暂无可识别的搜索内容链接（热榜话题请前往「借势」模块使用）', 'warning');
+    }
     setTopicImportOpen(true);
   }
 
-  function importSelectedTopic() {
-    const topic = importableTopics.find((item) => item.id === selectedTopicId);
-    if (!topic) return toast('请选择一条选题链接', 'warning');
+  function importSelectedTopic(topic: Topic) {
     setXigao({ link: topic.link, platform: topic.platform || '', importTitle: topic.title, mode: 'link', stage: 'idle', recog: '', out: '' });
     setXigao({ parseStatus: 'idle', parseStatusText: '已导入链接，请先解析链接', parseTaskId: '', parseTaskPlatform: '', parseTaskStatus: 'idle', parseTaskError: '', parseModalOpen: false });
     setTopicImportOpen(false);
@@ -332,19 +665,19 @@ export default function Xigao() {
       <div className="xuanti-tabs" role="tablist">
         <button className={`xuanti-tab ${tab === 'work' ? 'active' : ''}`} onClick={() => setTab('work')}>
           {tab === 'work' && <ActivePill layoutId="xigao-tab-pill" className="xuanti-tab-pill" />}
-          <Icon name="pen" className="ic" size={18} /> <span>洗稿</span>
+          <Icon name="pen" className="ic" size={18} /> <span>改写</span>
         </button>
         <button className={`xuanti-tab ${tab === 'lib' ? 'active' : ''}`} onClick={() => setTab('lib')}>
           {tab === 'lib' && <ActivePill layoutId="xigao-tab-pill" className="xuanti-tab-pill" />}
-          <Icon name="inbox" className="ic" size={18} /> <span>洗稿表</span>
+          <Icon name="inbox" className="ic" size={18} /> <span>改写表</span>
           {xigaoTable.length > 0 && <span className="count">{xigaoTable.length}</span>}
         </button>
       </div>
 
-      {tab === 'work' && isLink && (
-        <div className="flow-steps" aria-label="链接洗稿流程">
-          {['解析来源', 'AI 识别稿件', '人工确认内容', 'AI 改写'].map((s, i, arr) => {
-            const curIdx = x.stage === 'recognizing' ? (x.sourceId ? 1 : 0) : x.stage === 'source' ? 1 : x.stage === 'review' ? 2 : x.stage === 'done' ? 3 : 0;
+      {tab === 'work' && (
+        <div className="flow-steps" aria-label="内容改写流程">
+          {['准备内容来源', 'AI 识别内容', '人工确认内容', isVideoModeEffective ? 'AI 生成分镜脚本' : 'AI 改写'].map((s, i, arr) => {
+            const curIdx = x.stage === 'recognizing' ? 1 : x.stage === 'source' ? 1 : x.stage === 'review' ? 2 : x.stage === 'done' ? 3 : 0;
             const done = i < curIdx;
             const cur = i === curIdx;
             return (
@@ -366,47 +699,149 @@ export default function Xigao() {
             <div className="panel">
               <div className="panel-head">
                 <h3>
-                  <Icon name="pen" className="ic" size={18} /> 稿件来源
+                  <Icon name="pen" className="ic" size={18} /> 内容来源
                 </h3>
                 <div className="spacer" />
-                {isLink && (
-                  <Button size="sm" variant="bordered" className="topic-outline-button" onPress={openTopicImport}>
-                    <Icon name="upload" className="ic" size={14} /> 从选题表导入
-                  </Button>
-                )}
+                <Button size="sm" variant="bordered" className="topic-outline-button" onPress={openTopicImport}>
+                  <Icon name="target" className="ic" size={13} /> 选题表
+                </Button>
+                <Button size="sm" variant="bordered" className="topic-outline-button" onPress={openLibImport}>
+                  <Icon name="archive" className="ic" size={13} /> 素材库
+                </Button>
               </div>
               <div className="panel-body">
-                <div className="src-mode">
-                  <button className={`src-mode-btn ${x.mode === 'link' ? 'active' : ''}`} onClick={() => setXigao({ mode: 'link', stage: 'idle', recog: '', out: '' })}>
-                    填原稿件链接
+                {/* 隐藏文件选择器 */}
+                <input ref={docFileRef} type="file" accept=".docx,.doc,.xlsx,.txt,.md" hidden onChange={handleLocalDocUpload} />
+                <input ref={imgFileRef} type="file" accept="image/*" multiple hidden onChange={handleLocalImageUpload} />
+                <input ref={videoFileRef} type="file" accept="video/*" hidden onChange={handleLocalVideoUpload} />
+
+                <div className="src-mode src-mode-3">
+                  <button
+                    className={`src-mode-btn ${x.mode === 'link' ? 'active' : ''}`}
+                    onClick={() => setXigao({ mode: 'link' })}
+                  >
+                    贴内容链接
                   </button>
-                  <button className={`src-mode-btn ${x.mode === 'draft' ? 'active' : ''}`} onClick={() => setXigao({ mode: 'draft', stage: 'idle', recog: '', out: '' })}>
-                    贴原稿件
+                  <button
+                    className={`src-mode-btn ${x.mode === 'draft' ? 'active' : ''}`}
+                    onClick={() => setXigao({ mode: 'draft' })}
+                  >
+                    贴文字 / 传文稿
+                  </button>
+                  <button
+                    className={`src-mode-btn ${x.mode === 'media' ? 'active' : ''}`}
+                    onClick={() => setXigao({ mode: 'media' })}
+                  >
+                    传图片 / 传视频
+                    {localMediaBusy && <span className="mode-busy-dot" aria-label="识别中" />}
                   </button>
                 </div>
+
                 {x.mode === 'draft' && (
                   <div className="field">
-                    <label>稿件（从 Word / 网页中复制贴入）</label>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <label style={{ margin: 0 }}>原内容（粘贴正文或上传 Word/TXT/MD）</label>
+                      <Button size="sm" variant="bordered" className="topic-outline-button" isLoading={localMediaBusy} onPress={() => docFileRef.current?.click()}>
+                        <Icon name="upload" size={13} /> 上传文稿
+                      </Button>
+                    </div>
                     <Textarea
                       value={x.src}
                       onValueChange={(v) => setXigao({ src: v })}
                       minRows={6}
-                      placeholder="在此粘贴原文正文…"
+                      placeholder="在此粘贴原内容正文，或点击右上角「素材库」/ 上传本地文稿…"
                     />
                   </div>
                 )}
+
+                {x.mode === 'media' && (
+                  <div className="field">
+                    <label>本地上传图片或视频（上传预览后，点击下方按钮确认识别）</label>
+                    <div className="media-upload-grid">
+                      <button
+                        type="button"
+                        className="media-upload-card"
+                        disabled={localMediaBusy}
+                        onClick={() => imgFileRef.current?.click()}
+                      >
+                        <Icon name="image" size={20} />
+                        <strong>上传图片识别</strong>
+                        <span>支持 1~6 张图文截图 / 海报</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="media-upload-card is-video"
+                        disabled={localMediaBusy}
+                        onClick={() => videoFileRef.current?.click()}
+                      >
+                        <Icon name="video" size={20} />
+                        <strong>上传视频拆解脚本</strong>
+                        <span>自动抽帧识别，改写输出分镜表</span>
+                      </button>
+                    </div>
+                    {localMediaBusy && (
+                      <div className="media-recog-status">
+                        <Spinner size="sm" />
+                        <span>{localMediaStatus || '正在处理上传的媒体内容…'}</span>
+                      </div>
+                    )}
+                    {x.pendingMediaParts.length > 0 && (
+                      <div className="media-pending-card">
+                        <div className="media-pending-head">
+                          <span className="media-pending-badge">
+                            <Icon name={x.pendingMediaKind === 'video' ? 'video' : 'image'} size={13} />
+                            {x.pendingMediaKind === 'video'
+                              ? `待识别视频 · ${x.pendingMediaName}（约 ${x.pendingMediaDurationSec}s · ${x.pendingMediaParts.length} 帧）`
+                              : `待识别图片（${x.pendingMediaParts.length} 张）`}
+                          </span>
+                          <button
+                            type="button"
+                            className="media-pending-clear"
+                            disabled={localMediaBusy}
+                            onClick={clearPendingMedia}
+                          >
+                            清空重选
+                          </button>
+                        </div>
+                        <div className="media-thumb-strip">
+                          {x.pendingMediaParts.map((item, idx) => (
+                            <div key={idx} className="media-thumb-item">
+                              <img src={item.dataUrl} alt={`待识别画面 ${idx + 1}`} />
+                              {x.pendingMediaKind === 'image' && !localMediaBusy && (
+                                <button
+                                  type="button"
+                                  className="media-thumb-del"
+                                  title="移除这张图片"
+                                  onClick={() => removePendingPreview(idx)}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                        <div className="tiny" style={{ color: 'var(--text-3)' }}>
+                          {x.pendingMediaKind === 'video'
+                            ? '已抽取关键帧预览，确认是目标视频后点击下方「AI 识别内容」开始识别。'
+                            : '可继续点击「上传图片」追加（最多 6 张），确认无误后点击下方「AI 识别内容」。'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {x.mode === 'link' && (
                   <div className="field">
-                    <label>原稿件链接</label>
+                    <label>原内容链接</label>
                     <Input
                       value={x.link}
                       onValueChange={(v) => {
                         setXigao({ link: v, stage: 'idle', recog: '', recogMsg: '', mediaType: '', vlModel: '', sourceId: '', sourceFeedback: null });
                         setXigao({ parseStatus: 'idle', parseStatusText: '链接已修改，请重新解析', parseTaskId: '', parseTaskPlatform: '', parseTaskStatus: 'idle', parseTaskError: '', parseModalOpen: false });
                       }}
-                      placeholder="粘贴平台分享文本或 URL（抖音 / 小红书均可）"
+                      placeholder="粘贴平台分享文本或 URL（抖音视频 / 小红书图文均可）"
                     />
-                    <span className="hint">支持直接粘贴平台分享文案，系统会自动提取其中的链接；需先在「设置 → 抓取账号」登录平台。</span>
+                    <span className="hint">支持直接粘贴平台分享文案，系统会自动提取其中的链接；抖音视频识别后改写将自动输出分镜脚本表格。</span>
                     <div className={`link-parse-action ${parseStatus}`}>
                       <Button size="sm" variant="bordered" color="primary" isLoading={parseStatus === 'loading' && !douyinModalOpen && !xhsModalOpen} isDisabled={!x.link.trim() || linkRemain > 0 || parseStatus === 'loading'} onPress={() => void runRecognize()}>
                         <Icon name="spark" className="ic" size={14} /> {linkRemain > 0 ? `冷却中 · ${formatRemain(linkRemain)}` : '解析链接'}
@@ -415,13 +850,28 @@ export default function Xigao() {
                     </div>
                   </div>
                 )}
+
                 {isLink ? (
                   <Button color="primary" className="w-full" isLoading={x.stage === 'recognizing' && Boolean(x.sourceId)} isDisabled={x.stage !== 'source' || !x.sourceId} onPress={runSourceRecognition}>
                     AI 识别内容
                   </Button>
+                ) : isMedia ? (
+                  <Button
+                    color="primary"
+                    className="w-full"
+                    isLoading={localMediaBusy}
+                    isDisabled={localMediaBusy || x.pendingMediaParts.length === 0}
+                    onPress={() => void confirmPendingMediaRecognition()}
+                  >
+                    {x.pendingMediaParts.length > 0
+                      ? x.pendingMediaKind === 'video'
+                        ? `确认并识别视频（${x.pendingMediaParts.length} 帧）`
+                        : `确认并识别图片（${x.pendingMediaParts.length} 张）`
+                      : '请先上传图片或视频'}
+                  </Button>
                 ) : (
                   <Button color="primary" className="w-full" onPress={usePastedDraft}>
-                    确认原稿件
+                    确认原内容
                   </Button>
                 )}
               </div>
@@ -431,20 +881,27 @@ export default function Xigao() {
             <div className="panel recog-panel">
                 <div className="panel-head">
                   <h3>
-                    <Icon name="eye" className="ic" size={18} /> 识别稿件 · 待你确认
+                    <Icon name="eye" className="ic" size={18} /> 识别内容 · 待你确认
                   </h3>
                   <div className="spacer" />
-                  {x.mediaType && <span className="vl-tag">{x.mediaType} · {x.vlModel}</span>}
+                  {x.mediaType && (
+                    <span className="vl-tag">
+                      {x.mediaType === 'video' ? '视频分镜源' : x.mediaType === 'image' ? '图文源' : '文本源'} · {x.vlModel}
+                    </span>
+                  )}
                 </div>
                 <div className="panel-body">
                   {isLink && x.stage === 'source' ? (
-                    <div className="out-box empty">链接已解析完成。点击左侧「AI 识别内容」后，{x.mediaType === 'video' ? '将从本地视频抽取关键画面' : '将逐张读取本地图片与文案'}并由 AI 生成稿件内容。</div>
-                  ) : isLink && x.stage === 'recognizing' ? (
+                    <div className="out-box empty">链接已解析完成。点击左侧「AI 识别内容」后，{x.mediaType === 'video' ? '将从本地视频抽取关键画面并按分镜视角拆解' : '将逐张读取本地图片与文案'}。</div>
+                  ) : x.stage === 'recognizing' || localMediaBusy ? (
                     <AiStreamBox
                       streaming
                       content=""
                       placeholder=""
-                      streamingLabel={x.mediaType === 'video' ? '正在抽取视频关键帧并由 AI 识别内容…' : '正在逐图识别图文内容…'}
+                      streamingLabel={
+                        localMediaStatus ||
+                        (x.mediaType === 'video' ? '正在抽取视频关键帧并按导演分镜逻辑深度识别…' : '正在逐图识别图文内容…')
+                      }
                       subLabel="多模态识别"
                       lines={4}
                       minHeight={168}
@@ -453,80 +910,205 @@ export default function Xigao() {
                     <>
                       {x.recogMsg && <div className="info-box" role="status">{x.recogMsg}</div>}
                       <Textarea
-                        aria-label="可编辑识别稿件"
+                        aria-label="可编辑识别内容"
                         className="output-editor"
                         value={x.recog}
                         onValueChange={(v) => setXigao({ recog: v })}
-                        minRows={10}
-                        maxRows={18}
+                        minRows={8}
+                        maxRows={16}
                       />
                       <div className="rewrite-action">
                         <div className="field">
-                          <label>洗稿要求（你定方向）</label>
-                          <Input value={req} onValueChange={(value) => setXigao({ rewriteRequirement: value })} placeholder="例：改朋友圈口语风。" />
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                            <label style={{ margin: 0 }}>改写要求（你定方向）</label>
+                            <div className="hb-seg" role="group" aria-label="改写输出形式">
+                              {(
+                                [
+                                  { id: 'auto', label: x.mediaType === 'video' ? '自动（分镜表）' : '自动' },
+                                  { id: 'script', label: '视频分镜脚本表' },
+                                  { id: 'article', label: '图文文案' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  className={`hb-seg-btn ${(x.outputMode || 'auto') === opt.id ? 'active' : ''}`}
+                                  onClick={() => setXigao({ outputMode: opt.id })}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <Input
+                            value={req}
+                            onValueChange={(value) => setXigao({ rewriteRequirement: value })}
+                            placeholder={
+                              isVideoModeEffective
+                                ? '例：改成 30 秒带货短视频脚本，节奏紧凑，前 3 秒强情绪钩子。'
+                                : '例：改小红书种草口语风，保留核心干货并结构化分段。'
+                            }
+                          />
                         </div>
-                        {x.stage === 'review' && (
-                          <Button color="primary" className="w-full" isLoading={loading} isDisabled={loading} onClick={() => { void confirmAndRewrite(); }}>
-                            确认并改写
-                          </Button>
-                        )}
+                        <Button color="primary" className="w-full" isLoading={loading} isDisabled={loading} onClick={() => { void confirmAndRewrite(); }}>
+                          {isVideoModeEffective ? '确认并生成分镜脚本表' : '确认并改写'}
+                        </Button>
                       </div>
                     </>
                   ) : x.stage === 'review' && x.recogMsg ? (
                     <div className="out-box empty">{x.recogMsg}</div>
                   ) : (
-                    <div className="out-box empty">{isLink ? '填入链接后，点击左侧「解析链接」；解析成功后才能开始洗稿' : '贴入原稿件后，点击左侧「确认原稿件」，再填写洗稿要求并改写。'}</div>
+                    <div className="out-box empty">
+                      {isLink
+                        ? '填入链接后点击「解析链接」，解析完成后再点击「AI 识别内容」'
+                        : isMedia
+                          ? '在左侧上传图片或视频并预览确认后，点击「确认并识别」开始视觉识别'
+                          : '贴入或上传原内容后，点击左侧「确认原内容」，再填写改写要求。'}
+                    </div>
                   )}
                 </div>
               </div>
-            
+
             <div className="panel">
               <div className="panel-head">
                 <h3>
-                  <Icon name="pen" className="ic" size={18} /> 洗稿文案
+                  <Icon name="pen" className="ic" size={18} /> {hasOut && isScriptOutput ? '改写分镜脚本' : '改写内容'}
                 </h3>
                 <div className="spacer" />
-                <Button
-                  size="sm"
-                  variant="bordered"
-                  className="topic-outline-button"
-                  isDisabled={!hasOut || loading}
-                  onPress={() => {
-                    importToPaiban({
-                      title: sourceTitle(x.mode === 'link' ? x.recog : x.src),
-                      content: x.out,
-                      sourceLabel: '来自洗稿文案',
-                    });
-                    toast('已导入新媒体排版，可勾选配图并选择主题', 'success');
-                  }}
-                >
-                  <Icon name="layout" className="ic" size={14} /> 导入去排版
-                </Button>
-                <Button size="sm" color="primary" isLoading={wordExporting} isDisabled={!hasOut || wordExporting} onPress={() => { void exportToLibrary(); }}>
-                  <Icon name="archive" className="ic" size={14} /> 导出到素材库
-                </Button>
-                <Button size="sm" variant="bordered" isLoading={wordExporting} isDisabled={!hasOut || wordExporting} onPress={() => downloadWord(x.out, sourceTitle(x.mode === 'link' ? x.recog : x.src))}>
-                  <Icon name="file" className="ic" size={14} /> 导出 Word
-                </Button>
+                {hasOut && !loading && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="bordered"
+                      className="topic-outline-button"
+                      onPress={() => {
+                        copyText(x.out);
+                        toast(isScriptOutput ? '已复制分镜脚本源码' : '已复制改写内容', 'success');
+                      }}
+                    >
+                      <Icon name="copy" className="ic" size={13} /> 复制
+                    </Button>
+                    {isScriptOutput ? (
+                      <Button
+                        size="sm"
+                        color="primary"
+                        variant="flat"
+                        onPress={() => {
+                          openCanvasAiWithScript({
+                            title: effectiveOutTitle,
+                            content: x.out,
+                          });
+                          toast('已载入分镜脚本，进入画布 AI 辅助搭流', 'success');
+                        }}
+                      >
+                        <Icon name="video" className="ic" size={14} /> 去做视频
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="bordered"
+                        className="topic-outline-button"
+                        onPress={() => {
+                          importToPaiban({
+                            title: effectiveOutTitle,
+                            content: x.out,
+                            sourceLabel: '来自改写模块',
+                          });
+                          toast('已导入新媒体排版，可勾选配图并选择主题', 'success');
+                        }}
+                      >
+                        <Icon name="layout" className="ic" size={14} /> 去排版
+                      </Button>
+                    )}
+                    <Button size="sm" color="primary" isLoading={wordExporting} isDisabled={wordExporting} onPress={() => { void exportToLibrary(); }}>
+                      <Icon name="archive" className="ic" size={14} /> 存素材库
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="bordered"
+                      isLoading={wordExporting}
+                      isDisabled={wordExporting}
+                      onPress={() => downloadOutput(x.out, effectiveOutTitle, isScriptOutput)}
+                    >
+                      <Icon name={isScriptOutput ? 'table' : 'file'} className="ic" size={14} /> {isScriptOutput ? '导出 Excel' : '导出 Word'}
+                    </Button>
+                  </>
+                )}
               </div>
               <div className="panel-body">
-                <AiStreamBox
-                  streaming={loading}
-                  content={loading ? streamDraft : x.out}
-                  placeholder={isLink ? '确认上方识别稿件后，AI 自动改写' : '点左侧「AI 洗稿」生成文案'}
-                  streamingLabel={streamDraft ? 'AI 正在流式输出洗稿文案…' : 'AI 正在按要求重构表达…'}
-                  subLabel="实时生成"
-                  lines={5}
-                  minHeight={168}
-                />
+                {!loading && hasOut && (
+                  <div className="rewrite-title-bar">
+                    <span className="rewrite-title-label">
+                      <Icon name="spark" size={13} /> 标题
+                    </span>
+                    <Input
+                      size="sm"
+                      aria-label="改写标题（存素材库与改写表共用）"
+                      value={x.outTitle}
+                      onValueChange={(v) => setXigao({ outTitle: v })}
+                      placeholder={effectiveOutTitle}
+                    />
+                    <span className="tiny rewrite-title-hint">AI 自动拟定，存素材库与改写表同步使用</span>
+                  </div>
+                )}
+                {!loading && hasOut && outHasTable ? (
+                  <div className="script-table-render">
+                    {parsedOutSections.map((sec, idx) =>
+                      sec.kind === 'table' ? (
+                        <div key={idx} className="script-table-scroll">
+                          <table className="script-table">
+                            <thead>
+                              <tr>
+                                {(sec.headers || []).map((h, hi) => (
+                                  <th key={hi}>{h}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(sec.rows || []).map((row, ri) => (
+                                <tr key={ri}>
+                                  {row.map((cell, ci) => (
+                                    <td key={ci} className={ci === 0 ? 'col-shot' : ci === 1 ? 'col-dur' : ''}>
+                                      {cell}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div key={idx} className="script-meta-block">
+                          {sec.text}
+                        </div>
+                      ),
+                    )}
+                  </div>
+                ) : (
+                  <AiStreamBox
+                    streaming={loading}
+                    content={loading ? streamDraft : x.out}
+                    placeholder={isVideoModeEffective ? '确认上方视频识别内容后，AI 将生成专业分镜脚本表格' : '确认上方识别内容后，AI 自动改写输出'}
+                    streamingLabel={
+                      streamDraft
+                        ? isVideoModeEffective
+                          ? 'AI 正在流式生成短视频分镜脚本表格…'
+                          : 'AI 正在流式输出改写内容…'
+                        : 'AI 正在按要求重构表达…'
+                    }
+                    subLabel="实时生成"
+                    lines={5}
+                    minHeight={168}
+                  />
+                )}
                 <div className="optimize">
                   <div>
                     <div className="lab">不满意？输入修改意见，AI 即优化</div>
                     <Input
-                      aria-label="洗稿优化意见"
+                      aria-label="改写优化意见"
                       value={optimizeHint}
                       onValueChange={setOptimizeHint}
-                      placeholder="例：再口语点，加个 emoji"
+                      placeholder={isVideoModeEffective ? '例：把镜头三改为特写慢镜，口播更有悬念' : '例：再口语一点，增强开头吸引力'}
                       size="sm"
                     />
                   </div>
@@ -588,55 +1170,34 @@ export default function Xigao() {
         </ModalContent>
       </Modal>
 
-      <Modal isOpen={topicImportOpen} onOpenChange={setTopicImportOpen} size="lg" scrollBehavior="inside">
-        <ModalContent>
-          {(onClose) => (
-            <>
-              <ModalHeader>从选题表导入链接</ModalHeader>
-              <ModalBody>
-                <p className="tiny" style={{ marginTop: -4 }}>选择一条已采用的选题，导入其原内容链接后再识别并洗稿。</p>
-                <div style={{ display: 'grid', gap: 6 }}>
-                  {importableTopics.map((topic) => {
-                    const selected = topic.id === selectedTopicId;
-                    return (
-                      <label
-                        key={topic.id}
-                        style={{
-                          display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%', padding: '9px 10px',
-                          border: `1px solid ${selected ? 'var(--accent-line)' : 'var(--border)'}`,
-                          borderRadius: 'var(--radius-sm)', background: selected ? 'var(--accent-weak)' : 'var(--surface)',
-                          color: 'var(--text)', textAlign: 'left', cursor: 'pointer',
-                        }}
-                      >
-                        <Checkbox size="sm" isSelected={selected} onValueChange={() => setSelectedTopicId(topic.id)} aria-label={`选择 ${topic.title}`} />
-                        <span style={{ minWidth: 0 }}>
-                          <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: 13, fontWeight: 600, lineHeight: 1.4 }}>{topic.title}</span>
-                          <span className="tiny" style={{ display: 'block', marginTop: 3 }}>{topic.platform} · {topic.source} · 已获取原内容链接</span>
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </ModalBody>
-              <ModalFooter>
-                <Button variant="light" onPress={onClose}>取消</Button>
-                <Button color="primary" isDisabled={!selectedTopicId} onPress={importSelectedTopic}>
-                  导入所选链接
-                </Button>
-              </ModalFooter>
-            </>
-          )}
-        </ModalContent>
-      </Modal>
+      <TopicImportModal
+        isOpen={topicImportOpen}
+        onClose={() => setTopicImportOpen(false)}
+        topics={topics}
+        mode="searchOnly"
+        onSelect={importSelectedTopic}
+      />
+
+      <LibraryImportModal
+        isOpen={libImportOpen}
+        onClose={() => setLibImportOpen(false)}
+        files={lib}
+        allowedKinds={['w', 'x', 'i']}
+        excludeFolders={['选题', '排版']}
+        defaultFolder="洗稿"
+        title="素材库"
+        description="按文件夹浏览选择文稿、分镜表或图片（图片将自动视觉识别）"
+        onSelect={(file) => void importLibraryFile(file)}
+      />
 
       {tab === 'lib' && (
         <div className="panel">
           <div className="panel-head">
             <h3>
-              <Icon name="inbox" className="ic" size={18} /> 洗稿表
+              <Icon name="inbox" className="ic" size={18} /> 改写表
             </h3>
             <div className="spacer" />
-            <Button size="sm" color="danger" isDisabled={!xigaoTable.length} onPress={() => { clearXigaoTable(); toast('洗稿表已清空', 'default'); }}>
+            <Button size="sm" color="danger" isDisabled={!xigaoTable.length} onPress={() => { clearXigaoTable(); toast('改写表已清空', 'default'); }}>
               <Icon name="trash" className="ic" size={14} /> 清空
             </Button>
           </div>
@@ -646,56 +1207,74 @@ export default function Xigao() {
                 <thead>
                   <tr>
                     <th>序列</th>
-                    <th>原稿件标题</th>
+                    <th>原内容标题</th>
                     <th>来源</th>
-                    <th>原稿件链接</th>
-                    <th>洗稿后文件</th>
+                    <th>原内容链接</th>
+                    <th>改写后文件</th>
                   </tr>
                 </thead>
                 <tbody>
                   {xigaoTable.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="empty-row">
-                        还没有洗稿记录 · 完成洗稿后点「导出到素材库」
+                        还没有改写记录 · 完成改写后点「存素材库」即可保存
                       </td>
                     </tr>
                   ) : (
-                    xigaoTable.map((f, i) => (
-                      <tr key={f.id}>
-                        <td className="seq">{i + 1}</td>
-                        <td className="t-title">{f.title}</td>
-                        <td>{f.source === '—' ? '—' : <span className={`topic-source topic-source-${f.source === '热榜' ? 'hot' : 'search'}`}>{f.source}</span>}</td>
-                        <td>{f.link ? <a className="t-link" href={f.link} target="_blank" rel="noreferrer">打开 ↗</a> : '—'}</td>
-                        <td>
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, maxWidth: '100%' }}>
-                            <a
-                              className="t-link"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}
-                              onClick={() => void downloadWord(f.content, f.fileName || f.title)}
-                            >
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {f.fileName || `洗稿+${f.title}.docx`}
-                              </span>
-                              <Icon name="download" className="ic" size={14} style={{ flexShrink: 0 }} />
-                            </a>
-                            <a
-                              className="t-link"
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
-                              onClick={() => {
-                                importToPaiban({
-                                  title: f.title,
-                                  content: f.content,
-                                  sourceLabel: `来自洗稿表 · ${f.title}`,
-                                });
-                                toast('已导入新媒体排版', 'success');
-                              }}
-                            >
-                              <Icon name="layout" className="ic" size={13} /> 去排版
-                            </a>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                    xigaoTable.map((f, i) => {
+                      const isRowScript =
+                        (f.fileName || '').toLowerCase().endsWith('.xlsx') ||
+                        parseMarkdownWithTables(f.content || '').some((s) => s.kind === 'table');
+                      return (
+                        <tr key={f.id}>
+                          <td className="seq">{i + 1}</td>
+                          <td className="t-title">{f.title}</td>
+                          <td>{f.source === '—' ? '—' : <span className={`topic-source topic-source-${f.source === '热榜' ? 'hot' : 'search'}`}>{f.source}</span>}</td>
+                          <td>{f.link ? <a className="t-link" href={f.link} target="_blank" rel="noreferrer">打开 ↗</a> : '—'}</td>
+                          <td>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, maxWidth: '100%' }}>
+                              <a
+                                className="t-link"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}
+                                onClick={() => void downloadOutput(f.content, f.fileName || f.title, isRowScript)}
+                              >
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {f.fileName || `${isRowScript ? '分镜脚本+' : '改写+'}${f.title}.${isRowScript ? 'xlsx' : 'docx'}`}
+                                </span>
+                                <Icon name="download" className="ic" size={14} style={{ flexShrink: 0 }} />
+                              </a>
+                              {isRowScript ? (
+                                <a
+                                  className="t-link"
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
+                                  onClick={() => {
+                                    openCanvasAiWithScript({ title: f.title, content: f.content });
+                                    toast('已带入分镜脚本，进入画布 AI 辅助搭流', 'success');
+                                  }}
+                                >
+                                  <Icon name="video" className="ic" size={13} /> 去做视频
+                                </a>
+                              ) : (
+                                <a
+                                  className="t-link"
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}
+                                  onClick={() => {
+                                    importToPaiban({
+                                      title: f.title,
+                                      content: f.content,
+                                      sourceLabel: `来自改写表 · ${f.title}`,
+                                    });
+                                    toast('已导入新媒体排版', 'success');
+                                  }}
+                                >
+                                  <Icon name="layout" className="ic" size={13} /> 去排版
+                                </a>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -721,7 +1300,7 @@ export default function Xigao() {
                 <ModalHeader>解析抖音视频前需先安装 FFmpeg</ModalHeader>
                 <ModalBody>
                   <p style={{ margin: 0, lineHeight: 1.7 }}>
-                    抖音视频洗稿需要通过本机 <b>FFmpeg</b> 从下载好的视频中抽取关键画面帧，再交由 AI 识别画面与口播内容。只需安装一次，后续永久可用。
+                    抖音视频改写需要通过本机 <b>FFmpeg</b> 从下载好的视频中抽取关键画面帧，再交由 AI 识别画面与口播内容。只需安装一次，后续永久可用。
                   </p>
                   <div className="tiny" style={{ color: 'var(--text-3)' }}>{stepText}</div>
                   <div
@@ -830,14 +1409,14 @@ export default function Xigao() {
             <>
               <ModalHeader className="flex items-center gap-2">
                 <Icon name="folder" className="ic" size={18} />
-                <span>请先设置洗稿素材缓存目录</span>
+                <span>请先设置改写素材缓存目录</span>
               </ModalHeader>
               <ModalBody>
                 <p style={{ margin: 0, lineHeight: 1.65, fontSize: 13.5, color: 'var(--text-2)' }}>
-                  你尚未指定洗稿素材缓存目录，该目录用于保存抖音无水印视频和小红书图文下载缓存，方便本地查找与定期清理。
+                  你尚未指定改写素材缓存目录，该目录用于保存抖音无水印视频和小红书图文下载缓存，方便本地查找与定期清理。
                 </p>
                 <div className="tiny" style={{ color: 'var(--text-3)' }}>
-                  你也可以先暂用默认本地缓存目录继续本次解析，后续随时可在「设置 → 洗稿素材缓存目录」中修改。
+                  你也可以先暂用默认本地缓存目录继续本次解析，后续随时可在「设置 → 改写素材缓存目录」中修改。
                 </div>
               </ModalBody>
               <ModalFooter>
@@ -869,7 +1448,7 @@ export default function Xigao() {
                       const next = await api.getSettings();
                       setSettings(next);
                       setCacheDirModalOpen(false);
-                      toast(`洗稿素材缓存目录已保存：${chosen}`, 'success');
+                      toast(`改写素材缓存目录已保存：${chosen}`, 'success');
                       void runRecognize(false, true);
                     } catch (e: any) {
                       toast(e?.message || '保存缓存目录失败，请重试', 'danger');

@@ -1,4 +1,5 @@
 pub mod ai_proxy;
+pub mod canvas;
 pub mod caps;
 pub mod hot_rank;
 pub mod library;

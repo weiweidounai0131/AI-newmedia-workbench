@@ -6,7 +6,7 @@ const SPLASH_DATE_KEY = 'nmw_splash_last_date';
 const TOTAL_DURATION_MS = 6000;
 const EXIT_START_MS = 5200;
 
-const MODULES = ['选题', '创意', '洗稿', '提示词', '出图', '排版'] as const;
+const MODULES = ['选题', '借势', '改写', '提示词', '出图', '排版', '画布'] as const;
 const BRAND_TITLE = 'AI 新媒体工作台';
 const GLYPHS = '01ABCDEF∑∆ΩλΨ◆◇⚡✦';
 

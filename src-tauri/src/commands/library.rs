@@ -53,14 +53,21 @@ pub fn build_word_download(name: String, content: String) -> Result<WordDownload
 
 #[tauri::command]
 pub fn parse_word_base64(name: String, data: String) -> Result<WordTextResp, String> {
-    if !name.to_lowercase().ends_with(".docx") {
-        return Err("目前仅支持解析 .docx 文件".into());
+    let lower = name.to_lowercase();
+    let is_docx = lower.ends_with(".docx");
+    let is_xlsx = lower.ends_with(".xlsx");
+    if !is_docx && !is_xlsx {
+        return Err("目前仅支持解析 .docx 或 .xlsx 文件".into());
     }
     let raw_b64 = data.split(',').next_back().unwrap_or("");
     let bytes = B64
         .decode(raw_b64)
-        .map_err(|e| format!("Word 文件 Base64 解码失败：{e}"))?;
-    let text = library::parse_docx_bytes(&bytes)?;
+        .map_err(|e| format!("文件 Base64 解码失败：{e}"))?;
+    let text = if is_xlsx {
+        library::parse_xlsx_bytes(&bytes)?
+    } else {
+        library::parse_docx_bytes(&bytes)?
+    };
     Ok(WordTextResp { text })
 }
 
@@ -99,6 +106,17 @@ pub fn save_topics_xlsx(path: String, topics: Vec<LibTopic>) -> Result<OkResp, S
     }
     let bytes = library::build_topics_xlsx_bytes(&topics)?;
     std::fs::write(trimmed, bytes).map_err(|e| format!("保存 Excel 失败：{e}"))?;
+    Ok(OkResp { ok: true })
+}
+
+#[tauri::command]
+pub fn save_script_xlsx(path: String, content: String) -> Result<OkResp, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("保存路径不能为空".into());
+    }
+    let bytes = library::build_script_xlsx_bytes(&content)?;
+    std::fs::write(trimmed, bytes).map_err(|e| format!("保存分镜 Excel 失败：{e}"))?;
     Ok(OkResp { ok: true })
 }
 

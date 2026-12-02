@@ -114,9 +114,9 @@ export function FirstRunWizard({
       if (trimmedRoot && trimmedCache) {
         toast('素材库目录（已创建 5 个分类文件夹）与缓存目录已全部配置完成', 'success');
       } else if (trimmedRoot) {
-        toast('素材库目录已初始化；洗稿缓存目录可在用到下载时再设置', 'success');
+        toast('素材库目录已初始化；改写素材缓存目录可在用到下载时再设置', 'success');
       } else if (trimmedCache) {
-        toast('洗稿素材缓存目录已保存；素材库目录可在导出素材时再设置', 'success');
+        toast('改写素材缓存目录已保存；素材库目录可在存素材库时再设置', 'success');
       } else {
         toast('环境检测已完成，后续需要用到目录时工作台会再提醒你设置', 'default');
       }
@@ -191,7 +191,7 @@ export function FirstRunWizard({
                       </div>
                       <p className="onboarding-env-desc">
                         {ffmpeg?.installed
-                          ? '已就绪，可用于洗稿模块解析抖音无水印视频并抽取关键帧。'
+                          ? '已就绪，可用于改写模块解析抖音无水印视频并抽取关键帧。'
                           : '未检测到 FFmpeg；若后续解析抖音视频，工作台会在使用时引导一键安装。'}
                       </p>
                     </div>
@@ -222,14 +222,14 @@ export function FirstRunWizard({
                   <div className="onboarding-dir-item">
                     <div className="onboarding-dir-meta">
                       <strong>素材库根目录</strong>
-                      <span>用于归档导出的内容，工作台会自动创建「选题 / 创意 / 洗稿 / 排版 / 图片」5 个文件夹。</span>
+                      <span>用于保存素材库内容，工作台会自动初始化本地 5 个分类文件夹。</span>
                     </div>
                     <div className="onboarding-dir-row">
                       <Input
                         size="sm"
                         value={rootDir}
                         onValueChange={setRootDir}
-                        placeholder="未设置（可留空跳过，导出素材时会再提醒）"
+                        placeholder="未设置（可留空跳过，存素材库时会再提醒）"
                         aria-label="素材库根目录"
                       />
                       <Button
@@ -245,7 +245,7 @@ export function FirstRunWizard({
 
                   <div className="onboarding-dir-item">
                     <div className="onboarding-dir-meta">
-                      <strong>洗稿素材缓存目录</strong>
+                      <strong>改写素材缓存目录</strong>
                       <span>用于临时保存抖音无水印视频与小红书高清图文下载缓存，方便本地清理与查找。</span>
                     </div>
                     <div className="onboarding-dir-row">
@@ -254,7 +254,7 @@ export function FirstRunWizard({
                         value={cacheDir}
                         onValueChange={setCacheDir}
                         placeholder="未设置（可留空跳过，解析下载链接时会再提醒）"
-                        aria-label="洗稿素材缓存目录"
+                        aria-label="改写素材缓存目录"
                       />
                       <Button
                         size="sm"

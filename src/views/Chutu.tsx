@@ -112,7 +112,7 @@ export default function Chutu() {
     const name = (chutu.refImgName || '海报').replace(/\.\w+$/, '');
     try {
       await exportImageToLib(name, `data:image/png;base64,${chutu.b64}`);
-      toast(`已导出到素材库 · 图片 / ${name}.png`, 'success');
+      toast(`已存素材库 · 图片 / ${name}.png`, 'success');
     } catch (error: any) {
       toast(error?.message || '请先设置素材库目录', 'warning');
     }
@@ -235,7 +235,7 @@ export default function Chutu() {
               <Icon name="download" className="ic" size={14} /> 下载
             </Button>
             <Button size="sm" variant="bordered" className="topic-outline-button" isDisabled={!chutu.done || chutu.generating} onPress={exportLib}>
-              <Icon name="archive" className="ic" size={14} /> 导出
+              <Icon name="archive" className="ic" size={14} /> 存素材库
             </Button>
             <Button
               size="sm"

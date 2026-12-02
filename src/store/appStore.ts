@@ -5,8 +5,15 @@ import { PLAT_COLORS } from '../data/sample';
 import type { HotItem, SearchItem } from '../data/sample';
 import { api } from '../api/client';
 
-export type CapId = 'text' | 'visionImg' | 'visionVideo' | 'image';
-export type ProviderProtocol = 'openai-chat-completions' | 'openai-responses' | 'anthropic-messages' | 'gemini-native';
+export type CapId = 'text' | 'visionImg' | 'visionVideo' | 'image' | 'videoGen';
+export type ProviderProtocol =
+  | 'openai-chat-completions'
+  | 'openai-responses'
+  | 'anthropic-messages'
+  | 'gemini-native'
+  | 'volcengine-ark-video'
+  | 'orbis-video-tasks'
+  | 'openai-video-generations';
 
 export interface ProviderModelSummary {
   id: string;
@@ -171,11 +178,12 @@ export interface AppState {
   xigaoTable: XigaoTableRecord[];
   creativeTable: CreativeTableRecord[];
   xigao: {
-    mode: 'draft' | 'link';
+    mode: 'draft' | 'link' | 'media';
     src: string;
     link: string;
     platform: string; // 链接来源平台（用于带登录态 cookie 抓取；留空表示公开内容）
     out: string;
+    outTitle: string;
     importTitle: string;
     stage: string; // idle | recognizing | source | review | done
     recog: string;
@@ -193,10 +201,28 @@ export interface AppState {
     parseTaskError: string;
     parseModalOpen: boolean;
     rewriteRequirement: string;
+    outputMode: 'auto' | 'script' | 'article';
+    /** 本地上传图片/视频识别的跨切页持久状态（防止切走页面或切 Tab 时状态丢失） */
+    localMediaBusy: boolean;
+    localMediaStatus: string;
+    localPreviews: string[];
+    /** 上传后待用户点击「确认并识别」的本地图片/视频队列 */
+    pendingMediaKind: '' | 'image' | 'video';
+    pendingMediaName: string;
+    pendingMediaDurationSec: number;
+    pendingMediaParts: { dataUrl: string; base64: string; mime: string }[];
+  };
+  canvasAiPrefill: {
+    openRequested: boolean;
+    scriptSource: string;
+    scriptTitle: string;
   };
   creative: {
     link: string;
     title: string;
+    sourceText: string;
+    sourceKind: 'link' | 'text' | 'image' | 'video' | 'library';
+    sourceName: string;
     integration: string;
     directions: string[];
     selected: number | null;
@@ -383,7 +409,20 @@ const storedTheme = (): 'light' | 'dark' => {
 };
 
 function initialCreative(): AppState['creative'] {
-  const fallback: AppState['creative'] = { link: '', title: '', integration: '', directions: [], selected: null, requirement: '', out: '', stage: 'idle', model: '' };
+  const fallback: AppState['creative'] = {
+    link: '',
+    title: '',
+    sourceText: '',
+    sourceKind: 'link',
+    sourceName: '',
+    integration: '',
+    directions: [],
+    selected: null,
+    requirement: '',
+    out: '',
+    stage: 'idle',
+    model: '',
+  };
   try {
     const raw = localStorage.getItem('creative');
     if (!raw) return fallback;
@@ -410,6 +449,7 @@ const initialState: AppState = {
     link: '',
     platform: '',
     out: '',
+    outTitle: '',
     importTitle: '',
     stage: 'idle',
     recog: '',
@@ -427,6 +467,19 @@ const initialState: AppState = {
     parseTaskError: '',
     parseModalOpen: false,
     rewriteRequirement: '',
+    outputMode: 'auto',
+    localMediaBusy: false,
+    localMediaStatus: '',
+    localPreviews: [],
+    pendingMediaKind: '',
+    pendingMediaName: '',
+    pendingMediaDurationSec: 0,
+    pendingMediaParts: [],
+  },
+  canvasAiPrefill: {
+    openRequested: false,
+    scriptSource: '',
+    scriptTitle: '',
   },
   creative: initialCreative(),
   tishici: {
@@ -722,13 +775,35 @@ export async function exportImageToLib(name: string, data: string): Promise<void
   updateWorkflow('ruku', true);
 }
 
+/** 从「改写」分镜表格一键带着脚本源码进入「画布 → AI 辅助搭流」 */
+export function openCanvasAiWithScript(payload: { title?: string; content: string }): void {
+  setState({
+    view: 'huabu',
+    canvasAiPrefill: {
+      openRequested: true,
+      scriptSource: (payload.content || '').trim(),
+      scriptTitle: (payload.title || '').trim(),
+    },
+  });
+}
+
+export function consumeCanvasAiPrefill(): void {
+  if (!state.canvasAiPrefill.openRequested) return;
+  setState({
+    canvasAiPrefill: {
+      ...state.canvasAiPrefill,
+      openRequested: false,
+    },
+  });
+}
+
 export async function exportTextToLib(
   folder: '选题' | '创意' | '洗稿',
   name: string,
   content: string,
   topics?: LibFile['topics'],
 ): Promise<void> {
-  const kind = folder === '选题' ? 'x' : 'w';
+  const kind = folder === '选题' || name.toLowerCase().endsWith('.xlsx') ? 'x' : 'w';
   try {
     const r = await api.exportLib({ folder, name, kind, content, topics });
     if (r.error) throw new Error(r.error);

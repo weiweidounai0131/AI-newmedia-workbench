@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod canvas;
 pub mod content;
 pub mod download;
 pub mod library;

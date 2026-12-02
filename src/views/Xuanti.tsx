@@ -135,7 +135,7 @@ export default function Xuanti() {
     }));
     try {
       await exportTextToLib('选题', name, '', topics);
-      toast(`已导出到素材库 · 选题 / ${name}（同日覆盖）`, 'success');
+      toast(`已存素材库 · 选题 / ${name}（同日覆盖）`, 'success');
     } catch (error: any) {
       toast(error?.message || '请先设置素材库目录', 'warning');
     }
@@ -438,7 +438,7 @@ export default function Xuanti() {
               <Icon name="download" className="ic" size={14} /> 导出 Excel
             </Button>
             <Button size="sm" color="primary" onPress={exportToLib}>
-              <Icon name="archive" className="ic" size={14} /> 导出到素材库
+              <Icon name="archive" className="ic" size={14} /> 存素材库
             </Button>
           </div>
           <div className="panel-body topic-table-body">

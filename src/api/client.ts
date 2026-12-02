@@ -99,6 +99,67 @@ export interface CheckUpdateResp {
   error?: string;
 }
 
+export interface CanvasSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+  nodeCount: number;
+}
+
+export interface CanvasDocument {
+  id: string;
+  name: string;
+  updatedAt?: string;
+  nodes: any[];
+  edges: any[];
+  viewport?: { x: number; y: number; zoom: number } | null;
+}
+
+export interface VideoGenReq {
+  prompt: string;
+  firstFrameImage?: string | null;
+  lastFrameImage?: string | null;
+  aspectRatio?: string;
+  duration?: number;
+  resolution?: string;
+  generateAudio?: boolean;
+  referenceUrls?: string[];
+  referenceImages?: string[];
+}
+
+export interface VideoStartResp {
+  taskId: string;
+  model: string;
+  status: string;
+  videoUrl?: string;
+}
+
+export interface VideoStatusResp {
+  taskId: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  progress: number;
+  message: string;
+  videoUrl?: string;
+  model?: string;
+  error?: string;
+}
+
+export interface CanvasAiPlanReq {
+  instruction: string;
+  texts?: { title: string; content: string }[];
+  images?: { name: string; dataUrl: string }[];
+  aspect?: string;
+}
+
+export interface CanvasAiPlanResp {
+  canvasName: string;
+  summary: string;
+  styleAnalysis?: string | null;
+  model: string;
+  nodes: any[];
+  edges: any[];
+}
+
 export interface ChutuResp {
   images?: { b64: string }[];
   model?: string;
@@ -302,9 +363,23 @@ export const api = {
   genTishici: (body: any) => tauriInvoke<TishiciResp>('gen_tishici', { req: body }),
   xigaoRecognize: (body: any) => tauriInvoke<XigaoResp>('xigao_recognize', { req: body }),
   xigaoRewrite: (body: any) => tauriInvoke<XigaoResp>('xigao_rewrite', { req: body }),
-  creativeDirections: (body: { link: string; title: string; integration: string }) =>
+  creativeDirections: (body: {
+    link?: string;
+    title?: string;
+    sourceText?: string;
+    sourceKind?: string;
+    integration: string;
+  }) =>
     tauriInvoke<{ directions?: string[]; model?: string; error?: string }>('creative_directions', { req: body }),
-  creativeGenerate: (body: { link: string; title: string; integration: string; direction: string; requirement?: string }) =>
+  creativeGenerate: (body: {
+    link?: string;
+    title?: string;
+    sourceText?: string;
+    sourceKind?: string;
+    integration: string;
+    direction: string;
+    requirement?: string;
+  }) =>
     tauriInvoke<{ out?: string; model?: string; error?: string }>('creative_generate', { req: body }),
   creativeOptimize: (body: { content: string; hint: string }) =>
     tauriInvoke<{ out?: string; model?: string; error?: string }>('creative_optimize', { req: body }),
@@ -391,7 +466,7 @@ export const api = {
 
   checkForUpdates: async (): Promise<CheckUpdateResp> => {
     if (!isTauriRuntime()) {
-      return { ok: false, available: false, currentVersion: '3.0.0', reason: 'not-packaged' };
+      return { ok: false, available: false, currentVersion: '3.1.0', reason: 'not-packaged' };
     }
     return tauriInvoke<CheckUpdateResp>('check_for_updates');
   },
@@ -447,6 +522,19 @@ export const api = {
     });
     if (!filePath) return null;
     await tauriInvoke('save_topics_xlsx', { path: filePath, topics });
+    return filePath;
+  },
+
+  /** 系统原生「另存为」导出分镜脚本 Excel */
+  saveScriptExcel: async (defaultName: string, content: string): Promise<string | null> => {
+    const cleanName = defaultName.endsWith('.xlsx') ? defaultName : `${defaultName}.xlsx`;
+    const filePath = await save({
+      title: '导出分镜脚本 Excel',
+      defaultPath: cleanName,
+      filters: [{ name: 'Excel 工作簿', extensions: ['xlsx'] }],
+    });
+    if (!filePath) return null;
+    await tauriInvoke('save_script_xlsx', { path: filePath, content });
     return filePath;
   },
 
@@ -556,4 +644,83 @@ export const api = {
     tauriInvoke('xigao_xhs_source', { path: body.path, title: body.title ?? null }),
   xigaoRecognizeSource: (sourceId: string): Promise<any> =>
     tauriInvoke('xigao_recognize_source', { sourceId }),
+
+  // ---- 轻量级 AI 无限画布（本地多画布持久化 + 文本/生图/Seedance&即梦视频生成） ----
+  canvasList: (): Promise<CanvasSummary[]> => tauriInvoke('canvas_list'),
+  canvasLoad: (id: string): Promise<CanvasDocument> => tauriInvoke('canvas_load', { id }),
+  canvasSave: (doc: CanvasDocument): Promise<CanvasSummary> => tauriInvoke('canvas_save', { doc }),
+  canvasDelete: (id: string): Promise<void> => tauriInvoke('canvas_delete', { id }),
+  canvasRunText: (req: { prompt: string; upstreamTexts?: string[]; systemHint?: string }): Promise<{ text: string; model: string }> =>
+    tauriInvoke('canvas_run_text', { req }),
+  canvasRunImage: (req: { prompt: string; aspect?: string; refImages?: string[] }): Promise<ChutuResp> =>
+    tauriInvoke('canvas_run_image', { req }),
+  canvasVideoStart: (req: VideoGenReq): Promise<VideoStartResp> =>
+    tauriInvoke('canvas_video_start', { req }),
+  canvasVideoStatus: (taskId: string): Promise<VideoStatusResp> =>
+    tauriInvoke('canvas_video_status', { taskId }),
+  canvasAiPlan: (req: CanvasAiPlanReq): Promise<CanvasAiPlanResp> =>
+    tauriInvoke('canvas_ai_plan', { req }),
+  canvasAiOptimize: (req: {
+    canvasName: string;
+    instruction: string;
+    nodes: {
+      id: string;
+      type: string;
+      title: string;
+      content?: string;
+      prompt?: string;
+      output?: string;
+      aspect?: string;
+      duration?: number;
+      resolution?: string;
+      generateAudio?: boolean;
+      transition?: string;
+      hasMedia?: boolean;
+    }[];
+    edges: { source: string; target: string }[];
+    aspect?: string;
+  }): Promise<CanvasAiPlanResp> => tauriInvoke('canvas_ai_optimize', { req }),
+  canvasMergeVideos: (req: {
+    clips: { title: string; url: string }[];
+    outputName?: string;
+    aspect?: string;
+    transition?: 'cut' | 'fade';
+  }): Promise<{ localPath: string; fileName: string; fileSize: number; clipCount: number }> =>
+    tauriInvoke('canvas_merge_videos', { req }),
+  canvasTrimVideo: (req: {
+    videoUrl: string;
+    mode?: 'manual' | 'ai';
+    startSec?: number;
+    endSec?: number;
+    instruction?: string;
+    outputName?: string;
+  }): Promise<{
+    localPath: string;
+    fileName: string;
+    fileSize: number;
+    startSec: number;
+    endSec: number;
+    durationSec: number;
+    originalDurationSec: number;
+    reason: string;
+  }> => tauriInvoke('canvas_trim_video', { req }),
+  saveCanvasVideoFile: async (defaultName: string, videoUrl: string): Promise<string | null> => {
+    const cleanName = /\.mp4$/i.test(defaultName) ? defaultName : `${defaultName}.mp4`;
+    if (!isTauriRuntime()) {
+      const a = document.createElement('a');
+      a.href = videoUrl;
+      a.download = cleanName;
+      a.target = '_blank';
+      a.click();
+      return cleanName;
+    }
+    const filePath = await save({
+      title: '保存生成视频',
+      defaultPath: cleanName,
+      filters: [{ name: 'MP4 视频', extensions: ['mp4'] }],
+    });
+    if (!filePath) return null;
+    await tauriInvoke('canvas_save_video', { videoUrl, path: filePath });
+    return filePath;
+  },
 };

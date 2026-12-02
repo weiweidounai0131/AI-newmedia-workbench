@@ -31,8 +31,13 @@ fn parse_creative_directions(text: &str) -> Vec<String> {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreativeDirectionsReq {
+    #[serde(default)]
     pub link: String,
     pub title: Option<String>,
+    #[serde(default)]
+    pub source_text: Option<String>,
+    #[serde(default)]
+    pub source_kind: Option<String>,
     pub integration: String,
 }
 
@@ -46,27 +51,38 @@ pub struct CreativeDirectionsResp {
 pub async fn creative_directions(
     req: CreativeDirectionsReq,
 ) -> Result<CreativeDirectionsResp, String> {
-    if req.link.trim().is_empty() || req.integration.trim().is_empty() {
-        return Err("热榜链接和结合信息不能为空".into());
+    let link = req.link.trim();
+    let src_text = req.source_text.as_deref().unwrap_or("").trim();
+    if (link.is_empty() && src_text.is_empty()) || req.integration.trim().is_empty() {
+        return Err("请先导入参考内容（链接/文稿/图片或视频识别内容）并填写结合信息".into());
     }
     let system = [
-        "你是资深新媒体创意策划，擅长借势热榜为企业产品设计传播创意。",
-        "基于热榜标题、热榜链接及用户提供的结合信息，提出 4 个差异明显、可执行、合规的借势宣传方向。",
-        "每个方向写清核心切入点、适合表达形式和可融入的产品信息，避免空泛口号、避免直接照搬热榜原文。",
+        "你是资深新媒体借势策划，擅长结合热点事件、优质素材与企业产品设计高传播力的借势内容方案。",
+        "基于用户导入的参考内容（可能来自热榜链接、文稿、图片或视频识别）以及需要结合的业务信息，提出 4 个差异明显、可执行、合规的借势传播方向。",
+        "每个方向写清核心切入点、适合表达形式和可融入的产品信息，避免空泛口号、避免直接照搬原文。",
         "必须严格只按以下格式输出，不要添加前言、结语或其他标题：",
         "#方向一\n内容\n#方向二\n内容\n#方向三\n内容\n#方向四\n内容",
     ]
     .join("\n");
-    let user = format!(
-        "热榜标题：{}\n热榜链接：{}\n\n需结合的信息：{}",
-        req.title.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("未提供"),
-        req.link.trim(),
-        req.integration.trim()
-    );
+    let mut blocks = Vec::new();
+    if let Some(t) = req.title.as_deref().filter(|s| !s.trim().is_empty()) {
+        blocks.push(format!("参考标题：{}", t.trim()));
+    }
+    if let Some(k) = req.source_kind.as_deref().filter(|s| !s.trim().is_empty()) {
+        blocks.push(format!("来源类型：{}", k.trim()));
+    }
+    if !link.is_empty() {
+        blocks.push(format!("参考链接：{link}"));
+    }
+    if !src_text.is_empty() {
+        blocks.push(format!("导入参考内容：\n{src_text}"));
+    }
+    blocks.push(format!("需结合的业务/产品信息：\n{}", req.integration.trim()));
+    let user = blocks.join("\n\n");
     let r = ai_proxy::generate_text(Some(&system), &user, None).await?;
     let directions = parse_creative_directions(&r.text);
     if directions.len() != 4 {
-        return Err("AI 未按要求生成完整的 4 个创意方向，请重试".into());
+        return Err("AI 未按要求生成完整的 4 个借势方向，请重试".into());
     }
     Ok(CreativeDirectionsResp {
         directions,
@@ -77,8 +93,13 @@ pub async fn creative_directions(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreativeGenerateReq {
+    #[serde(default)]
     pub link: String,
     pub title: Option<String>,
+    #[serde(default)]
+    pub source_text: Option<String>,
+    #[serde(default)]
+    pub source_kind: Option<String>,
     pub integration: String,
     pub direction: String,
     pub requirement: Option<String>,
@@ -92,24 +113,38 @@ pub struct TextOutResp {
 
 #[tauri::command]
 pub async fn creative_generate(app: AppHandle, req: CreativeGenerateReq) -> Result<TextOutResp, String> {
-    if req.link.trim().is_empty()
+    let link = req.link.trim();
+    let src_text = req.source_text.as_deref().unwrap_or("").trim();
+    if (link.is_empty() && src_text.is_empty())
         || req.integration.trim().is_empty()
         || req.direction.trim().is_empty()
     {
-        return Err("热榜链接、结合信息和创作方向不能为空".into());
+        return Err("参考内容、结合信息和借势方向不能为空".into());
     }
-    let system = "你是新媒体内容创作助手。根据选定的借势创意方向，产出可直接用于运营制作的完整内容。严格执行用户对内容形式、长度和语气的要求；避免虚假承诺、夸大宣传与生硬蹭热点。直接输出最终内容，不要解释创作过程。";
-    let user = format!(
-        "热榜标题：{}\n热榜链接：{}\n\n需结合的信息：{}\n\n选定创意方向：{}\n\n本次创作要求：{}",
-        req.title.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("未提供"),
-        req.link.trim(),
-        req.integration.trim(),
-        req.direction.trim(),
+    let system = "你是新媒体借势内容创作专家。根据选定的借势方向，结合参考素材与业务信息，产出可直接用于运营发布的完整内容。严格执行用户对内容形式、长度和语气的要求；避免虚假承诺、夸大宣传与生硬蹭热点。直接输出最终内容，不要解释创作过程。";
+    let mut blocks = Vec::new();
+    if let Some(t) = req.title.as_deref().filter(|s| !s.trim().is_empty()) {
+        blocks.push(format!("参考标题：{}", t.trim()));
+    }
+    if let Some(k) = req.source_kind.as_deref().filter(|s| !s.trim().is_empty()) {
+        blocks.push(format!("来源类型：{}", k.trim()));
+    }
+    if !link.is_empty() {
+        blocks.push(format!("参考链接：{link}"));
+    }
+    if !src_text.is_empty() {
+        blocks.push(format!("导入参考内容：\n{src_text}"));
+    }
+    blocks.push(format!("需结合的业务/产品信息：\n{}", req.integration.trim()));
+    blocks.push(format!("选定借势方向：\n{}", req.direction.trim()));
+    blocks.push(format!(
+        "本次创作要求：{}",
         req.requirement
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("生成一版完整、可直接使用的新媒体传播文案。")
-    );
+            .unwrap_or("生成一版完整、可直接使用的新媒体借势传播文案。")
+    ));
+    let user = blocks.join("\n\n");
     let r = ai_proxy::generate_text_stream(&app, "creative-out", Some(system), &user, None).await?;
     Ok(TextOutResp {
         out: r.text,
@@ -299,23 +334,52 @@ pub struct XigaoRewriteReq {
     pub source: String,
     pub req: Option<String>,
     pub optimize_hint: Option<String>,
+    /// 内容来源类型："video" | "image" | "text" | "link"
+    #[serde(default)]
+    pub source_kind: Option<String>,
+    /// 输出模式："auto"（默认，视频自动输出分镜脚本表，其他输出图文改写） | "script" | "article"
+    #[serde(default)]
+    pub output_mode: Option<String>,
 }
 
 #[tauri::command]
 pub async fn xigao_rewrite(app: AppHandle, req: XigaoRewriteReq) -> Result<TextOutResp, String> {
     if req.source.trim().is_empty() {
-        return Err("待改写稿件不能为空".into());
+        return Err("待改写内容不能为空".into());
     }
+    let mode = req.output_mode.as_deref().unwrap_or("auto").trim();
+    let kind = req.source_kind.as_deref().unwrap_or("text").trim();
+    let is_video_script = mode == "script" || (mode != "article" && kind == "video");
+
     let mut parts = Vec::new();
     if let Some(r) = req.req.as_deref().filter(|s| !s.trim().is_empty()) {
-        parts.push(format!("洗稿要求：{}", r.trim()));
+        parts.push(format!("改写要求：{}", r.trim()));
     }
-    parts.push(format!("待改写稿件：\n{}", req.source.trim()));
+    parts.push(format!("待改写参考内容：\n{}", req.source.trim()));
     if let Some(h) = req.optimize_hint.as_deref().filter(|s| !s.trim().is_empty()) {
-        parts.push(format!("优化方向：{}", h.trim()));
+        parts.push(format!("进一步优化意见：{}", h.trim()));
     }
-    let system = "你是资深新媒体编辑，负责把素材改写成符合平台调性的原创文案，保留核心信息、去水印话术、自然口语化。";
-    let r = ai_proxy::generate_text_stream(&app, "xigao-rewrite", Some(system), &parts.join("\n\n"), None).await?;
+
+    let system = if is_video_script {
+        [
+            "你是资深短视频导演兼分镜编剧，擅长把参考视频内容改写为结构严谨、可直接投入拍摄或 AI 复刻生成的专业短视频分镜脚本。",
+            "输出必须严格包含以下两部分，禁止闲聊和开场白：",
+            "一、顶部简明元数据（3~5 行，第一行必须给出成片标题）：",
+            "- **建议标题**：写一个 10~24 字精炼吸睛、适合直接作为成片标题与文件名的中文新标题（不要带引号、书名号或多余标点）。",
+            "- **视频主题与风格定位**：写清目标受众、整体色调/画风质感与情绪节奏。",
+            "- **核心视觉资产清单**：列出需要在多镜头中保持一致的主要人物/出镜形象、核心场景与关键道具（便于后续 AI 生图统一资产）。",
+            "二、核心分镜脚本表格（必须使用标准 Markdown 表格，至少 4~8 个镜头，总时长紧凑有钩子）：",
+            "| 镜头 | 时长（秒） | 画面与景别描述 | 运镜与视觉风格 | 配音 / 口播文案 | 字幕 / 音效提示 |",
+            "| --- | --- | --- | --- | --- | --- |",
+            "| 镜头一 | 0-3s（3秒） | ... | ... | ... | ... |",
+            "| 镜头二 | 3-7s（4秒） | ... | ... | ... | ... |",
+            "要求：每一行表格单元格保持单行紧凑（不要在单元格内硬换行），口播文案原创自然、去原视频水印和照搬话术，画面描述具体到主体动作、构图景别和光影氛围。",
+        ]
+        .join("\n")
+    } else {
+        "你是资深新媒体内容编辑，负责把参考内容改写成符合平台调性的高质量原创文案，保留核心信息与观点价值、去除生硬搬运和水印话术，表达自然流畅有吸引力。请务必在输出第一行以「标题：xxx」给出一个 10~24 字精炼吸睛的新标题（不加引号），空一行后直接输出改写后的完整正文，不要解释过程。".to_string()
+    };
+    let r = ai_proxy::generate_text_stream(&app, "xigao-rewrite", Some(&system), &parts.join("\n\n"), None).await?;
     Ok(TextOutResp {
         out: r.text,
         model: r.model,

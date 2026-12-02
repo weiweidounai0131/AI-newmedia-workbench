@@ -24,9 +24,9 @@ function greetingPrefix(): string {
 
 const QUICK_ITEMS = [
   { id: 'xuanti', icon: 'target', t: '去选题', d: '四平台热榜 / 主动搜索', tone: 'blue' },
-  { id: 'xigao', icon: 'pen', t: '去洗稿', d: '抖音视频 / 小红书图文', tone: 'amber' },
-  { id: 'tishici', icon: 'wand', t: '生成提示词', d: '文案 + 文生图拆解', tone: 'violet' },
-  { id: 'sucai', icon: 'archive', t: '翻素材库', d: '统计概览 / 本地归档', tone: 'emerald' },
+  { id: 'xigao', icon: 'pen', t: '去改写', d: '链接 / 文稿 / 图片 / 视频脚本', tone: 'amber' },
+  { id: 'huabu', icon: 'canvas', t: '无限画布', d: 'AI 搭流 / 图文视频编排', tone: 'violet' },
+  { id: 'sucai', icon: 'archive', t: '翻素材库', d: '统计概览 / 本地素材', tone: 'emerald' },
 ] as const;
 
 export default function Home() {
@@ -55,17 +55,17 @@ export default function Home() {
 
   let statusText = '';
   if (doneCount === 0) statusText = '从热点或主动搜索起步，快速搭好今天的内容选题池。';
-  else if (doneCount === 1) statusText = '选题已就位，下一步可以进入洗稿改写或借势创意。';
-  else if (doneCount === 2) statusText = '文案已在推进中，继续提炼视觉提示词或打磨创意。';
+  else if (doneCount === 1) statusText = '选题已就位，下一步可以进入内容改写或热点借势。';
+  else if (doneCount === 2) statusText = '内容已在推进中，继续提炼视觉提示词或在画布中编排视频。';
   else if (doneCount === 3) statusText = '提示词已确认，直接进入出图模块生成成品视觉。';
-  else if (doneCount === 4) statusText = '内容已接近完成，别忘了导出到本地素材库归档。';
+  else if (doneCount === 4) statusText = '内容已接近完成，别忘了点击「存素材库」保存成品。';
   else statusText = '本轮全链路已完成，随时可以开启下一组内容创作。';
 
   const primaryAction =
     doneCount === 0
       ? { label: '去做选题', icon: 'target', onPress: () => { setXuanti({ tab: 'hot' }); setView('xuanti'); } }
       : doneCount === 1
-        ? { label: '进入洗稿', icon: 'pen', onPress: () => setView('xigao') }
+        ? { label: '进入改写', icon: 'pen', onPress: () => setView('xigao') }
         : doneCount === 2
           ? { label: '生成提示词', icon: 'wand', onPress: () => setView('tishici') }
           : doneCount === 3
@@ -83,7 +83,7 @@ export default function Home() {
     },
     {
       v: wf.xuanti && !wf.xigao ? '1' : '0',
-      k: '待洗稿',
+      k: '待改写',
       trend: wf.xuanti ? (wf.xigao ? '已完成' : '待处理') : '等选题完成',
       icon: 'pen',
       tone: 'amber',
@@ -99,7 +99,7 @@ export default function Home() {
     },
     {
       v: String(libraryFiles.length),
-      k: '素材库归档',
+      k: '素材库文件',
       trend: libraryFiles.length ? '本地已同步' : '暂无文件',
       icon: 'archive',
       tone: 'emerald',
@@ -113,7 +113,7 @@ export default function Home() {
       icon: 'target',
       done: topics.length > 0 || wf.xuanti,
       txt: topics.length ? `已采集 ${topics.length} 条选题` : '今日选题待开始',
-      sub: topics.length ? '可前往洗稿或创意导入' : '浏览四平台热榜或主动搜索',
+      sub: topics.length ? '可前往改写或借势导入' : '浏览四平台热榜或主动搜索',
       time: topics.length ? '今天' : '待办',
       onClick: () => { setXuanti({ tab: topics.length ? 'topics' : 'hot' }); setView('xuanti'); },
     },
@@ -121,8 +121,8 @@ export default function Home() {
       id: 'xigao',
       icon: 'pen',
       done: wf.xigao,
-      txt: wf.xigao ? '洗稿已完成' : '洗稿改写待开始',
-      sub: wf.xigao ? '文案可导出 Word 或归档' : '支持抖音视频与小红书图文识别',
+      txt: wf.xigao ? '内容改写已完成' : '内容改写待开始',
+      sub: wf.xigao ? '文案/脚本可导出或导入画布' : '支持链接、文稿、图片与视频分镜脚本',
       time: wf.xigao ? '已完成' : '待办',
       onClick: () => setView('xigao'),
     },

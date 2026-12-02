@@ -1,6 +1,6 @@
 {
   "name": "newmedia-workbench-rs",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "AI新媒体工作台（Tauri 2 + Rust 原生重构版）",
   "private": true,
   "type": "module",
@@ -18,6 +18,7 @@
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.2.2",
     "@tauri-apps/plugin-opener": "^2.2.7",
+    "@xyflow/react": "^13.0.3",
     "framer-motion": "^11.18.2",
     "motion": "^12.15.0",
     "react": "^18.3.1",
