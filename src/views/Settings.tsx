@@ -165,7 +165,7 @@ export default function Settings() {
     api
       .getSettings()
       .then(setSettings)
-      .catch(() => toast('读取设置失败，请确认后端已启动', 'danger'));
+      .catch(() => toast('读取设置失败，请重试', 'danger'));
   }, []);
 
   useEffect(() => {
@@ -179,9 +179,9 @@ export default function Settings() {
     setRuntimeInstalling(true);
     try {
       setRuntime(await api.installRuntime());
-      toast('环境安装已开始，请保持网络连接', 'success');
+      toast('已重新检测本机环境', 'success');
     } catch (e: any) {
-      toast(e?.message || '环境安装未能启动', 'danger');
+      toast(e?.message || '本机环境检测失败', 'danger');
       setRuntimeInstalling(false);
     }
   }
@@ -521,7 +521,7 @@ export default function Settings() {
         <div className="panel-body">
           <div className="cap-note">
             <Icon name="spark" className="ic" size={16} />
-            <div>为每种工作选择要使用的模型。未配置密钥或未验证的配置也可以保存，状态会单独显示。</div>
+            <div>可按五项能力分别配置模型。未填写密钥或未验证的配置也可保存，状态会单独显示。</div>
           </div>
           <div className="ai-model-settings-grid">
             {(Object.keys(CAPABILITY_TITLES) as CapId[]).map((cap) => {
@@ -741,17 +741,17 @@ export default function Settings() {
           <h3><Icon name="layers" className="ic" size={18} /> 本机运行环境</h3>
           <div className="spacer" />
           <span className={`set-status ${runtime?.ready ? 'ok' : 'no'}`}>
-            <Icon name={runtime?.ready ? 'check' : 'alert'} className="ic" size={14} /> {runtime?.ready ? '已就绪' : runtime?.installing ? '安装中' : '待安装'}
+            <Icon name={runtime?.ready ? 'check' : 'alert'} className="ic" size={14} /> {runtime?.phase || '正在检测'}
           </span>
         </div>
         <div className="panel-body">
           <div className="set-row" style={{ border: 'none' }}>
             <div className="s-main">
-              <div className="s-t">抓取与下载组件</div>
-              <div className="s-d">首次使用时会安装 Python 与抓取工具；优先复用电脑已安装的 Chrome / Edge，未检测到时才下载浏览器运行时。安装包不会携带任何登录态。</div>
+              <div className="s-t">浏览器与 FFmpeg</div>
+              <div className="s-d">平台登录与搜索复用本机 Chrome 或 Edge。视频抽帧、裁剪和合成需要 FFmpeg。</div>
               <div className="onboarding-components">{(runtime?.components || []).map((item) => <span className={`onboarding-chip ${item.ready ? 'ready' : ''}`} key={item.id}>{item.ready ? '✓' : '•'} {item.label} · {item.detail}</span>)}</div>
             </div>
-            {!runtime?.ready && runtime?.packaged && <Button size="sm" color="primary" isLoading={runtimeInstalling || !!runtime?.installing} onPress={installRuntime}>安装环境</Button>}
+            {!runtime?.ready && runtime?.packaged && <Button size="sm" color="primary" isLoading={runtimeInstalling || !!runtime?.installing} onPress={installRuntime}>重新检测</Button>}
           </div>
           <div className="tiny" style={{ color: 'var(--text-3)' }}>{runtime?.message || '正在检测本机环境…'}</div>
           <div className="set-row xhs-download-dir-row" style={{ alignItems: 'center', gap: 16, flexWrap: 'wrap', borderBottom: 'none', paddingBottom: 6 }}>
@@ -827,9 +827,9 @@ export default function Settings() {
         <div className="panel-body">
           <div className="set-row">
             <div className="s-main">
-              <div className="s-t">导出根目录</div>
+              <div className="s-t">素材库根目录</div>
               <div className="s-d">
-                所有导出的 Excel、Word、排版 HTML 和图片都会直接保存到此目录下的“选题 / 创意 / 洗稿 / 排版 / 图片”文件夹中；可放在 iCloud 或 OneDrive 自动同步。
+                点击「存素材库」后，文件会保存到此目录下对应的分类。
               </div>
             </div>
           </div>
@@ -853,9 +853,9 @@ export default function Settings() {
           <div className="set-row" style={{ border: 'none' }}>
             <div className="s-main">
               <div className="s-t" style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>
-                {settings?.rootDir || '~/Documents/AI新媒体工作台'}
+                {settings?.rootDir || '未设置素材库目录'}
               </div>
-              <div className="s-d">选题 / 创意 / 洗稿 / 排版 / 图片。文件实际保存在本机，可在电脑文件夹中管理。</div>
+              <div className="s-d">选题 / 借势 / 改写 / 排版 / 图片。可在电脑的文件夹中管理素材。</div>
             </div>
           </div>
         </div>
@@ -908,7 +908,7 @@ export default function Settings() {
           })}
           {!scrapeStatus.electron && (
             <div className="tiny" style={{ marginTop: 6, color: 'var(--text-3)' }}>
-              <Icon name="alert" className="ic" size={13} /> 抓取服务暂未启动，登录与真实搜索暂不可用。请先完成“本机运行环境”安装，随后重试。
+              <Icon name="alert" className="ic" size={13} /> 平台登录服务暂不可用。请在桌面应用中查看「本机运行环境」后重试。
             </div>
           )}
         </div>

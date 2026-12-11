@@ -222,7 +222,7 @@ export const api = {
     if (!isTauriRuntime()) {
       return {
         ok: true,
-        appVersion: '3.0.0 (Web 预览)',
+        appVersion: '3.1.0 (Web 预览)',
         os: 'browser',
         arch: 'web',
         dataDir: '浏览器预览模式',
@@ -337,10 +337,10 @@ export const api = {
       installing: false,
       phase: health.browser.found ? '已就绪' : '需安装浏览器',
       message: health.browser.found
-        ? `Rust 原生架构已就绪（零 Python 依赖，自动复用本机 ${health.browser.name}）。`
-        : '未检测到本机 Chrome 或 Edge，请安装任一浏览器以启用抖音/小红书采集能力。',
+        ? `已检测到 ${health.browser.name}，可用于抖音和小红书的平台登录与主动搜索。`
+        : '未检测到 Chrome 或 Edge。安装任一浏览器后，请重启工作台。',
       components: [
-        { id: 'rust-core', label: 'Rust 原生内核', ready: true, detail: '已内建（零 Python）' },
+        { id: 'rust-core', label: 'Rust 原生内核', ready: true, detail: '已内建' },
         {
           id: 'browser',
           label: '本机浏览器引擎',
@@ -349,9 +349,9 @@ export const api = {
         },
         {
           id: 'ffmpeg',
-          label: 'FFmpeg（抖音视频抽帧）',
+          label: 'FFmpeg（视频抽帧、裁剪与合成）',
           ready: ffmpeg.installed,
-          detail: ffmpeg.installed ? '已就绪' : '未安装（解析抖音视频时将引导安装）',
+          detail: ffmpeg.installed ? '已就绪' : '未检测到',
         },
       ],
     };
@@ -455,7 +455,7 @@ export const api = {
 
   chooseXhsDownloadDir: async (): Promise<string | null> => {
     if (!isTauriRuntime()) return null;
-    const selected = await open({ directory: true, multiple: false, title: '选择洗稿素材缓存目录' });
+    const selected = await open({ directory: true, multiple: false, title: '选择改写素材缓存目录' });
     return typeof selected === 'string' ? selected : null;
   },
 

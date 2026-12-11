@@ -128,7 +128,7 @@ export default function Sucai() {
       setStatus(next);
       setLib(next.files);
       setSetupOpen(false);
-      toast('已创建选题、创意、洗稿、图片四个本地文件夹', 'success');
+      toast('素材库的五个分类文件夹已就绪', 'success');
     } catch (error: any) {
       toast(error?.message || '创建文件夹失败', 'danger');
     } finally {
@@ -200,7 +200,7 @@ export default function Sucai() {
               {status?.rootDir ? '尚未在所选目录创建分类文件夹' : '尚未设置本地素材库目录'}
             </div>
             <div className="tiny">
-              {status?.rootDir ? `目录：${status.rootDir}（缺少：${status.missingFolders.join('、')}）` : '选择本地目录后，工作台会自动在其中创建选题、创意、洗稿、排版、图片五个文件夹。'}
+              {status?.rootDir ? `目录：${status.rootDir}（缺少：${status.missingFolders.map(folderLabel).join('、')}）` : '选择本地目录后，可创建选题、借势、改写、排版和图片五个分类文件夹。'}
             </div>
             <Button size="sm" color="primary" onPress={() => setSetupOpen(true)}>
               {status?.rootDir ? '创建分类文件夹' : '选择本地目录'}
@@ -367,7 +367,7 @@ export default function Sucai() {
                     ))}
                   </div>
                 ) : (
-                  <div className="sucai-empty"><Icon name="image" className="ic" size={30} /><div>「图片」文件夹暂无图片，去出图模块导出</div></div>
+                  <div className="sucai-empty"><Icon name="image" className="ic" size={30} /><div>「图片」分类暂无文件，可在出图页点击「存素材库」</div></div>
                 )
               ) : (
                 files.length ? (
@@ -391,7 +391,7 @@ export default function Sucai() {
                     })}
                   </div>
                 ) : (
-                  <div className="sucai-empty"><Icon name="folder" className="ic" size={30} /><div>「{tab}」文件夹暂无文件，去对应模块导出</div></div>
+                  <div className="sucai-empty"><Icon name="folder" className="ic" size={30} /><div>「{folderLabel(tab)}」分类暂无文件，可在对应页面点击「存素材库」</div></div>
                 )
               )}
             </PageTransition>
@@ -411,7 +411,7 @@ export default function Sucai() {
             <ModalBody>
               {!status?.rootDir ? (
                 <>
-                  <div className="tiny">选择一个本地目录。工作台会在其中创建“选题 / 创意 / 洗稿 / 排版 / 图片”五个文件夹；实体文件始终由你的电脑保存。</div>
+                  <div className="tiny">选择本地目录，工作台会在其中创建选题、借势、改写、排版和图片五个分类文件夹。</div>
                   <Input value={rootInput} onValueChange={setRootInput} placeholder="选择或填写本地目录" />
                   <Button variant="bordered" className="topic-outline-button" onPress={() => void chooseRoot()}>
                     <Icon name="folder" className="ic" size={14} /> 选择本地目录
@@ -421,7 +421,11 @@ export default function Sucai() {
               ) : (
                 <>
                   <div>已选择目录：</div><div className="out-box" style={{ padding: 12 }}>{status.rootDir}</div>
-                  <div className="tiny">将创建：{(status.missingFolders || FOLDERS).join('、')}。如果它们已存在，不会改动其中任何文件。</div>
+                  <div className="tiny">
+                    {status.missingFolders.length
+                      ? `将创建「${status.missingFolders.map(folderLabel).join('、')}」分类文件夹，已有文件会保留。`
+                      : '五个分类文件夹均已就绪。'}
+                  </div>
                 </>
               )}
             </ModalBody>

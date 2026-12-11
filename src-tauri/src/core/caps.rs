@@ -37,9 +37,9 @@ impl CapId {
     pub fn label(&self) -> &'static str {
         match self {
             CapId::Text => "文字改写",
-            CapId::VisionImg => "图文识别",
+            CapId::VisionImg => "图片识别",
             CapId::VisionVideo => "视频识别",
-            CapId::Image => "出图",
+            CapId::Image => "图片生成",
             CapId::VideoGen => "视频生成",
         }
     }

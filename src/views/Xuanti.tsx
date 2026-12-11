@@ -102,8 +102,8 @@ export default function Xuanti() {
         toast(r.message || `「${platform}」未获取到真实结果，请检查登录态`, 'warning');
       }
     } catch (e: any) {
-      setXuanti({ search: { kw: keyword, platform, items: [], live: false, message: e?.message || '搜索失败，请确认后端已启动', status: 'error' } });
-      toast(e?.message || '搜索失败，请确认后端已启动', 'danger');
+      setXuanti({ search: { kw: keyword, platform, items: [], live: false, message: e?.message || '搜索失败，请稍后重试', status: 'error' } });
+      toast(e?.message || '搜索失败，请稍后重试', 'danger');
     } finally {
       refreshCooldowns();
     }

@@ -178,7 +178,7 @@ export function FirstRunWizard({
                       <p className="onboarding-env-desc">
                         {health?.browser.found
                           ? `已检测到 ${health.browser.name || 'Chromium 内核浏览器'}，可用于抖音/小红书扫码登录与搜索。`
-                          : '未找到 Chrome / Edge，抖音与小红书扫码搜索功能将不可用，安装浏览器后自动识别。'}
+                          : '抖音和小红书的扫码登录与主动搜索需要 Chrome 或 Edge。安装浏览器后，请重启工作台。'}
                       </p>
                     </div>
 
@@ -191,8 +191,8 @@ export function FirstRunWizard({
                       </div>
                       <p className="onboarding-env-desc">
                         {ffmpeg?.installed
-                          ? '已就绪，可用于改写模块解析抖音无水印视频并抽取关键帧。'
-                          : '未检测到 FFmpeg；若后续解析抖音视频，工作台会在使用时引导一键安装。'}
+                          ? '可用于改写的抖音视频抽帧，以及无限画布的视频裁剪与合成。'
+                          : '抖音视频抽帧和无限画布的裁剪、合成需要安装 FFmpeg。'}
                       </p>
                     </div>
 
@@ -205,8 +205,8 @@ export function FirstRunWizard({
                       </div>
                       <p className="onboarding-env-desc">
                         {detectedClis.length
-                          ? `已在模型配置中自动列出 ${detectedClis.join('、')}（默认未验证，请在「设置 → AI 模型设置」中自行验证后再启用）。`
-                          : '未检测到本机 CLI，可在「设置 → AI 模型设置」中配置任意兼容 API Key 模型。'}
+                          ? `已列出 ${detectedClis.join('、')}，可在「设置 → AI模型设置」中验证连接。`
+                          : '未检测到本机 CLI，可在「设置 → AI模型设置」中配置 API 模型。'}
                       </p>
                     </div>
                   </div>

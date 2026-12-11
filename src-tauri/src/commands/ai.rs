@@ -162,7 +162,7 @@ pub struct CreativeOptimizeReq {
 #[tauri::command]
 pub async fn creative_optimize(app: AppHandle, req: CreativeOptimizeReq) -> Result<TextOutResp, String> {
     if req.content.trim().is_empty() || req.hint.trim().is_empty() {
-        return Err("创意内容和优化意见不能为空".into());
+        return Err("借势内容和优化意见不能为空".into());
     }
     let system = "你是新媒体创意文案编辑。仅根据用户的优化意见润色现有创意内容，保留有效信息与内容结构，直接输出优化后的完整最终内容，不要解释修改过程。";
     let user = format!(

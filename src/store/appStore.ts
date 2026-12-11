@@ -382,7 +382,7 @@ function initialCreativeTable(): CreativeTableRecord[] {
     const raw = localStorage.getItem('creativeTable');
     return raw ? (JSON.parse(raw) as Partial<CreativeTableRecord>[]).map((item) => ({
       id: item.id || `c${Date.now()}`,
-      title: item.title || '未命名创意',
+      title: item.title || '未命名借势',
       hotTitle: item.hotTitle || '未命名热点',
       hotLink: item.hotLink || '',
       content: item.content || '',
@@ -690,7 +690,7 @@ export function importToPaiban(payload: { title?: string; content: string; sourc
   setPaiban({
     title,
     sourceText: clean,
-    sourceLabel: payload.sourceLabel || '已导入稿件',
+    sourceLabel: payload.sourceLabel || '已导入内容',
     formattedMd: clean,
   });
   if (payload.autoJump !== false) {

@@ -1300,7 +1300,7 @@ export default function Xigao() {
                 <ModalHeader>解析抖音视频前需先安装 FFmpeg</ModalHeader>
                 <ModalBody>
                   <p style={{ margin: 0, lineHeight: 1.7 }}>
-                    抖音视频改写需要通过本机 <b>FFmpeg</b> 从下载好的视频中抽取关键画面帧，再交由 AI 识别画面与口播内容。只需安装一次，后续永久可用。
+                    「改写」使用本机 <b>FFmpeg</b> 从抖音视频中抽取关键帧，再交由 AI 识别。安装完成后可继续解析。
                   </p>
                   <div className="tiny" style={{ color: 'var(--text-3)' }}>{stepText}</div>
                   <div

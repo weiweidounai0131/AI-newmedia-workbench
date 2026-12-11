@@ -154,9 +154,9 @@ export function UpdateModal({
                 <div className="update-modal-title-wrap">
                   <div className="update-modal-title">发现新版本 {targetVersion ? `v${targetVersion}` : ''}</div>
                   <div className="update-modal-ver-line">
-                    <span className="update-ver-pill old">当前 v{currentVersion || '3.0.0'}</span>
+                    <span className="update-ver-pill old">{currentVersion ? `当前 v${currentVersion}` : '当前版本未知'}</span>
                     <Icon name="arrow" className="ic" size={13} />
-                    <span className="update-ver-pill new">最新 v{targetVersion || '新版本'}</span>
+                    <span className="update-ver-pill new">{targetVersion ? `最新 v${targetVersion}` : '新版本'}</span>
                   </div>
                 </div>
               </div>

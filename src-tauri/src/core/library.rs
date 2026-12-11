@@ -14,6 +14,14 @@ use crate::core::settings;
 
 pub const FOLDERS: [&str; 5] = ["选题", "创意", "洗稿", "排版", "图片"];
 
+fn folder_label(folder: &str) -> &str {
+    match folder {
+        "创意" => "借势",
+        "洗稿" => "改写",
+        _ => folder,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibTopic {
@@ -213,7 +221,7 @@ pub fn initialize() -> Result<LibraryStatus, String> {
     fs::create_dir_all(root_path).map_err(|e| format!("创建素材库根目录失败：{e}"))?;
     for folder in FOLDERS {
         fs::create_dir_all(root_path.join(folder))
-            .map_err(|e| format!("创建「{folder}」目录失败：{e}"))?;
+            .map_err(|e| format!("创建「{}」分类文件夹失败：{e}", folder_label(folder)))?;
     }
     Ok(status())
 }
@@ -620,8 +628,13 @@ pub fn export_file(payload: ExportPayload) -> Result<LibraryStatus, String> {
     let root = state.root_dir.ok_or_else(|| "请先选择本地素材库目录".to_string())?;
     if !state.ready {
         return Err(format!(
-            "素材库缺少文件夹：{}，请先在素材库中初始化目录",
-            state.missing_folders.join("、")
+            "素材库缺少以下分类文件夹：{}。请先在素材库中创建。",
+            state
+                .missing_folders
+                .iter()
+                .map(|folder| folder_label(folder))
+                .collect::<Vec<_>>()
+                .join("、")
         ));
     }
 
