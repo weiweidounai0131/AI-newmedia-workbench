@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { useApp, setView, toggleTheme, toggleSidebar, loadHotRanks, setLib, setSettings } from './store/appStore';
 import { Icon } from './icons';
 import { api } from './api/client';
@@ -87,6 +88,8 @@ export default function App() {
   const theme = useApp((s) => s.theme);
   const sidebarCollapsed = useApp((s) => s.sidebarCollapsed);
   const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowDailySplash());
+  const [revealing, setRevealing] = useState(false);
+  const startReveal = useCallback(() => setRevealing(true), []);
   const [splashKey, setSplashKey] = useState(0);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -104,6 +107,7 @@ export default function App() {
   // 支持从设置页随时手动重播开屏动画、首次引导向导与打开更新弹窗
   useEffect(() => {
     const onReplay = () => {
+      setRevealing(false);
       setSplashKey((k) => k + 1);
       setShowSplash(true);
     };
@@ -147,7 +151,7 @@ export default function App() {
     }
   }, [pendingAutoUpdateOpen, showSplash, onboardingOpen]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = document.documentElement;
     el.setAttribute('data-theme', theme);
     el.classList.toggle('dark', theme === 'dark');
@@ -252,7 +256,10 @@ export default function App() {
     );
 
   return (
-    <div className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div
+      className={`app ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      data-splash={showSplash ? (revealing ? 'reveal' : splashKey ? 'replay' : 'hidden') : undefined}
+    >
       <aside className={`sidebar ${sidebarCollapsed ? 'is-collapsed' : ''}`} id="sidebar">
         <div className="brand">
           <img className="logo brand-app-icon" src={appIcon} alt="AI新媒体工作台" />
@@ -399,8 +406,15 @@ export default function App() {
         </main>
       </div>
 
-      {showSplash && (
-        <TechSplash key={splashKey} onDone={() => setShowSplash(false)} />
+      {/* 遮罩独立于正在缩放的 .app，始终以视口为定位基准。 */}
+      {showSplash && createPortal(
+        <TechSplash
+          key={splashKey}
+          replay={splashKey > 0}
+          onRevealStart={startReveal}
+          onDone={() => setShowSplash(false)}
+        />,
+        document.body,
       )}
 
       <FirstRunWizard

@@ -229,12 +229,12 @@
 
 ## 下载与安装
 
-当前代码版本为 **v3.1.0**。在发布页按系统和架构选择安装包，以下文件名来自仓库 CI 的打包规则。 [GitHub Releases](https://github.com/weiweidounai0131/AI-newmedia-workbench/releases/latest)
+当前代码版本为 **v3.1.1**。在发布页按系统和架构选择安装包，以下文件名来自仓库 CI 的打包规则。 [GitHub Releases](https://github.com/weiweidounai0131/AI-newmedia-workbench/releases/latest)
 
 | 平台 | 安装包文件 | 说明 |
 | :--- | :--- | :--- |
-| **macOS 11+（Apple Silicon）** | `AI-newmedia-workbench_3.1.0_aarch64.dmg` | 打开镜像，将应用拖入「应用程序」。 [首次安装必看说明](./src-tauri/resources/首次安装必看说明.txt) |
-| **Windows（x64）** | `AI-newmedia-workbench_3.1.0_x64-setup.exe` | 运行 NSIS 安装向导，按当前用户安装。 |
+| **macOS 11+（Apple Silicon）** | `AI-newmedia-workbench_3.1.1_aarch64.dmg` | 打开镜像，将应用拖入「应用程序」。 [首次安装必看说明](./src-tauri/resources/首次安装必看说明.txt) |
+| **Windows（x64）** | `AI-newmedia-workbench_3.1.1_x64-setup.exe` | 运行 NSIS 安装向导，按当前用户安装。 |
 
 ### 安装注意事项
 
