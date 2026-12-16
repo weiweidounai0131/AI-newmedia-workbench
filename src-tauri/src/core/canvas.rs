@@ -106,8 +106,7 @@ pub fn save_canvas(mut doc: CanvasDocument) -> Result<CanvasSummary, String> {
 
     let path = canvas_file_path(&dir, &safe_id)?;
     let tmp_path = dir.join(format!("{safe_id}.json.tmp"));
-    let json_text =
-        serde_json::to_string_pretty(&doc).map_err(|e| format!("序列化画布失败：{e}"))?;
+    let json_text = serialize_canvas(&mut doc)?;
     fs::write(&tmp_path, json_text).map_err(|e| format!("写入临时画布文件失败：{e}"))?;
     fs::rename(&tmp_path, &path).map_err(|e| format!("保存画布文件失败：{e}"))?;
 
@@ -126,4 +125,53 @@ pub fn delete_canvas(id: &str) -> Result<(), String> {
         fs::remove_file(&path).map_err(|e| format!("删除画布失败：{e}"))?;
     }
     Ok(())
+}
+
+fn serialize_canvas(doc: &mut CanvasDocument) -> Result<String, String> {
+    for node in &mut doc.nodes {
+        let compose = node["type"] == "compose";
+        let image = node["type"] == "image";
+        let Some(data) = node.get_mut("data").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if compose {
+            data.remove("composedDataUrl");
+        } else if image
+            && data
+                .get("imageLocalPath")
+                .and_then(Value::as_str)
+                .is_some_and(|p| !p.trim().is_empty())
+            && data
+                .get("imageUrl")
+                .and_then(Value::as_str)
+                .is_some_and(|url| url.starts_with("data:image/"))
+        {
+            data.remove("imageUrl");
+        }
+    }
+    serde_json::to_string_pretty(doc).map_err(|e| format!("序列化画布失败：{e}"))
+}
+
+#[test]
+fn save_canvas_strips_only_backed_images() {
+    use serde_json::json;
+    let url = "data:image/png;base64,AAAA";
+    let mut doc: CanvasDocument = serde_json::from_value(json!({
+        "id":"test","name":"test","nodes":[
+            {"type":"image","data":{"imageUrl":url,"imageLocalPath":"assets/img.png"}},
+            {"type":"image","data":{"imageUrl":url}},
+            {"type":"image","data":{"imageUrl":url,"imageLocalPath":" "}},
+            {"type":"image","data":{"imageUrl":"https://example.com/a","imageLocalPath":"a"}},
+            {"type":"compose","data":{"composedDataUrl":url,"composedLocalPath":"c"}}
+        ]
+    }))
+    .unwrap();
+    let saved: CanvasDocument = serde_json::from_str(&serialize_canvas(&mut doc).unwrap()).unwrap();
+    let data = |i: usize| &saved.nodes[i]["data"];
+    assert!(data(0).get("imageUrl").is_none());
+    assert_eq!(data(0)["imageLocalPath"], "assets/img.png");
+    assert_eq!(data(1)["imageUrl"], url);
+    assert_eq!(data(2)["imageUrl"], url);
+    assert_eq!(data(3)["imageUrl"], "https://example.com/a");
+    assert!(data(4).get("composedDataUrl").is_none());
 }

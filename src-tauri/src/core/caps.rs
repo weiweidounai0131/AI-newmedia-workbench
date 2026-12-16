@@ -44,7 +44,8 @@ impl CapId {
         }
     }
 
-    pub fn default_provider_id(&self) -> &'static str {
+    // 仅供旧配置缺失字段时还原历史选择。
+    pub fn legacy_provider_id(&self) -> &'static str {
         match self {
             CapId::Text => "deepseek",
             CapId::VisionImg => "zhipu",
@@ -54,7 +55,7 @@ impl CapId {
         }
     }
 
-    pub fn default_model(&self) -> &'static str {
+    pub fn legacy_model(&self) -> &'static str {
         match self {
             CapId::Text => "deepseek-chat",
             CapId::VisionImg => "glm-4v-flash",

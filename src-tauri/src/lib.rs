@@ -57,6 +57,7 @@ pub fn run() {
             commands::canvas::canvas_list,
             commands::canvas::canvas_load,
             commands::canvas::canvas_save,
+            commands::canvas::canvas_save_asset,
             commands::canvas::canvas_delete,
             commands::canvas::canvas_run_text,
             commands::canvas::canvas_run_image,

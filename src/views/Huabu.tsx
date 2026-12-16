@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
   ReactFlow,
@@ -20,84 +21,33 @@ import {
   addEdge,
   useNodes,
   useEdges,
-  useNodesState,
-  useEdgesState,
   useReactFlow,
   type Connection,
   type Edge,
-  type Node,
   type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { Button, Spinner } from '@heroui/react';
-import { api, type CanvasAiPlanResp, type CanvasDocument, type CanvasSummary } from '../api/client';
+import { api, type CanvasAiPlanResp, type CanvasDocument } from '../api/client';
 import { isTauriRuntime } from '../api/tauriBridge';
 import { consumeCanvasAiPrefill, setView, useApp } from '../store/appStore';
 import { Icon } from '../icons';
 import { useToastMsg } from '../lib/ui';
+import { imageNodeUrl, referenceData, storeCanvasImage } from '../lib/canvasImages';
+import { applyComposePlan, defaultLayout, syncComposeLayers, type Layout } from '../lib/canvasCompose';
+import { CanvasComposeEditorModal, LayerList, Preset, type ComposeAction } from '../components/CanvasComposeEditorModal';
 import { CanvasAiAssistModal } from '../components/CanvasAiAssistModal';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 类型定义
 // ═══════════════════════════════════════════════════════════════════════════
 
-export type CanvasNodeKind = 'note' | 'text' | 'image' | 'video' | 'trim' | 'merge';
-
-export interface CanvasNodeData extends Record<string, unknown> {
-  title: string;
-  // note / text
-  content?: string;
-  prompt?: string;
-  output?: string;
-  model?: string;
-  // image
-  aspect?: '16:9' | '9:16' | '1:1' | '4:3' | '3:4';
-  imageUrl?: string; // data:image/...;base64,...
-  // video
-  duration?: number; // 2-30（Wan 3.0 支持按秒自定义）
-  resolution?: '480p' | '720p' | '1080p';
-  generateAudio?: boolean;
-  refImageUrl?: string; // 可选手动补充公网参考图 URL
-  videoUrl?: string;
-  taskId?: string;
-  progress?: number;
-  statusText?: string;
-  // trim（视频精准/AI 裁剪）
-  trimMode?: 'manual' | 'ai';
-  trimStart?: number;
-  trimEnd?: number;
-  trimmedLocalPath?: string;
-  trimmedFileName?: string;
-  trimmedDurationSec?: number;
-  trimmedOriginalSec?: number;
-  trimmedReason?: string;
-  // merge（视频成片拼接）
-  transition?: 'cut' | 'fade';
-  clipOrder?: string[];
-  mergedLocalPath?: string;
-  mergedFileName?: string;
-  mergedClipCount?: number;
-  mergedFileSize?: number;
-  // runtime
-  busy?: boolean;
-  error?: string;
-}
-
-type FlowNode = Node<CanvasNodeData, CanvasNodeKind>;
-
-interface UpstreamVideoClip {
-  id: string;
-  title: string;
-  videoUrl: string;
-}
-
-interface UpstreamInfo {
-  texts: string[];
-  images: string[]; // 直接连入的图片（首帧图优先）
-  assetImages: string[]; // 从首帧图上游自动继承的数字资产定妆图
-  videos: UpstreamVideoClip[];
-}
+import {
+  canvasRuntime, uid, composeSources, composeUrl, sameInputs,
+  type CanvasNodeKind, type CanvasNodeData, type FlowNode, type UpstreamInfo,
+} from '../store/canvasRuntime';
+export type { CanvasNodeData, CanvasNodeKind } from '../store/canvasRuntime';
 
 interface CanvasActions {
   updateNode: (id: string, patch: Partial<CanvasNodeData>) => void;
@@ -107,6 +57,7 @@ interface CanvasActions {
   runImage: (id: string) => Promise<boolean>;
   runVideo: (id: string) => Promise<boolean>;
   runTrim: (id: string) => Promise<boolean>;
+  runCompose: (id: string, action?: ComposeAction) => Promise<boolean>;
   runMerge: (id: string) => Promise<boolean>;
   getUpstream: (id: string) => UpstreamInfo;
   copyText: (text: string) => void;
@@ -120,64 +71,6 @@ interface CanvasActions {
   activeAutoNodeId: string;
 }
 
-/** Kahn 拓扑排序：按上游连线依赖（同层按左→右、上→下）排列所有可执行节点 */
-function computeWorkflowExecutionOrder(nodes: FlowNode[], edges: Edge[]): FlowNode[] {
-  const execKinds = new Set<string>(['text', 'image', 'video', 'trim', 'merge']);
-  const execNodes = nodes.filter((n) => execKinds.has(n.type || ''));
-  const byId = new Map(execNodes.map((n) => [n.id, n]));
-  const inDegree = new Map<string, number>();
-  const adj = new Map<string, string[]>();
-
-  for (const n of execNodes) {
-    inDegree.set(n.id, 0);
-    adj.set(n.id, []);
-  }
-  for (const e of edges) {
-    if (byId.has(e.source) && byId.has(e.target) && e.source !== e.target) {
-      adj.get(e.source)!.push(e.target);
-      inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
-    }
-  }
-
-  const kindRank = (k?: string) =>
-    k === 'text' ? 0 : k === 'image' ? 1 : k === 'video' ? 2 : k === 'trim' ? 3 : 4;
-  const cmp = (a: FlowNode, b: FlowNode) => {
-    const dx = Math.round((a.position?.x || 0) / 160) - Math.round((b.position?.x || 0) / 160);
-    if (dx !== 0) return dx;
-    const dk = kindRank(a.type) - kindRank(b.type);
-    if (dk !== 0) return dk;
-    return (a.position?.y || 0) - (b.position?.y || 0);
-  };
-
-  const queue: FlowNode[] = execNodes.filter((n) => (inDegree.get(n.id) || 0) === 0).sort(cmp);
-  const result: FlowNode[] = [];
-  const visited = new Set<string>();
-
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    if (visited.has(cur.id)) continue;
-    visited.add(cur.id);
-    result.push(cur);
-    const nextReady: FlowNode[] = [];
-    for (const nxtId of adj.get(cur.id) || []) {
-      const deg = (inDegree.get(nxtId) || 1) - 1;
-      inDegree.set(nxtId, deg);
-      if (deg === 0 && !visited.has(nxtId)) {
-        const nxtNode = byId.get(nxtId);
-        if (nxtNode) nextReady.push(nxtNode);
-      }
-    }
-    if (nextReady.length) {
-      queue.push(...nextReady);
-      queue.sort(cmp);
-    }
-  }
-
-  // 若存在环路残留节点，兜底按坐标补齐
-  const remaining = execNodes.filter((n) => !visited.has(n.id)).sort(cmp);
-  return [...result, ...remaining];
-}
-
 const CanvasActionsContext = createContext<CanvasActions | null>(null);
 
 function useCanvasActions(): CanvasActions {
@@ -185,159 +78,6 @@ function useCanvasActions(): CanvasActions {
   if (!ctx) throw new Error('CanvasActionsContext unavailable');
   return ctx;
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 默认起步模板 & 本地兜底存储（纯浏览器预览模式下使用 localStorage）
-// ═══════════════════════════════════════════════════════════════════════════
-
-const LS_KEY = 'nmw_local_canvases_v1';
-
-function uid(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function createStarterCanvas(name = '短视频创作流示例'): CanvasDocument {
-  const id = uid('canvas');
-  const nodes: FlowNode[] = [
-    {
-      id: 'n_note_1',
-      type: 'note',
-      position: { x: 40, y: 120 },
-      data: {
-        title: '灵感便签',
-        content:
-          '主题：一杯清晨手冲咖啡的治愈瞬间。\n节奏：3 秒慢镜头特写，暖金色晨光洒在磨砂陶瓷杯与上升蒸汽上，氛围安静克制，适合小红书/抖音治愈系短片。',
-      },
-    },
-    {
-      id: 'n_text_1',
-      type: 'text',
-      position: { x: 380, y: 110 },
-      data: {
-        title: '画面提示词',
-        prompt: '把上游灵感扩写成一段适合 AI 生图和 AI 视频生成的电影感中文画面描述（80字内，强调构图、光线和镜头动作）。',
-        output:
-          '清晨暖金色斜阳穿过百叶窗，照在极简原木桌面的手工粗陶咖啡杯上，细腻白雾缓缓升腾。浅景深微距特写，镜头极缓向右平移，胶片柔光质感，宁静治愈氛围。',
-      },
-    },
-    {
-      id: 'n_img_1',
-      type: 'image',
-      position: { x: 750, y: 95 },
-      data: {
-        title: '首帧参考图',
-        prompt: '',
-        aspect: '9:16',
-        imageUrl: '',
-      },
-    },
-    {
-      id: 'n_vid_1',
-      type: 'video',
-      position: { x: 1120, y: 80 },
-      data: {
-        title: 'AI 视频（Wan 3.0）',
-        prompt: '镜头缓慢推近，咖啡热气轻盈飘散，光影微动，保持画面主体稳定。',
-        aspect: '9:16',
-        duration: 5,
-        resolution: '720p',
-        generateAudio: false,
-      },
-    },
-    {
-      id: 'n_merge_1',
-      type: 'merge',
-      position: { x: 1510, y: 80 },
-      data: {
-        title: '完整成片合成',
-        aspect: '9:16',
-        transition: 'cut',
-      },
-    },
-  ];
-  const edges: Edge[] = [
-    { id: 'e_1', source: 'n_note_1', target: 'n_text_1', animated: false },
-    { id: 'e_2', source: 'n_text_1', target: 'n_img_1', animated: false },
-    { id: 'e_3', source: 'n_text_1', target: 'n_vid_1', animated: false },
-    { id: 'e_4', source: 'n_img_1', target: 'n_vid_1', animated: false },
-    { id: 'e_5', source: 'n_vid_1', target: 'n_merge_1', animated: false },
-  ];
-  return {
-    id,
-    name,
-    updatedAt: new Date().toISOString(),
-    nodes,
-    edges,
-    viewport: null,
-  };
-}
-
-function readLocalCanvases(): Record<string, CanvasDocument> {
-  try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) || {};
-  } catch {
-    return {};
-  }
-}
-
-function writeLocalCanvases(map: Record<string, CanvasDocument>) {
-  try {
-    localStorage.setItem(LS_KEY, JSON.stringify(map));
-  } catch {
-    // 忽略配额限制
-  }
-}
-
-async function storageList(): Promise<CanvasSummary[]> {
-  if (isTauriRuntime()) return api.canvasList();
-  const map = readLocalCanvases();
-  return Object.values(map)
-    .map((d) => ({
-      id: d.id,
-      name: d.name || '未命名画布',
-      updatedAt: d.updatedAt || '',
-      nodeCount: Array.isArray(d.nodes) ? d.nodes.length : 0,
-    }))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-}
-
-async function storageLoad(id: string): Promise<CanvasDocument> {
-  if (isTauriRuntime()) return api.canvasLoad(id);
-  const map = readLocalCanvases();
-  const found = map[id];
-  if (!found) throw new Error('画布不存在');
-  return found;
-}
-
-async function storageSave(doc: CanvasDocument): Promise<CanvasSummary> {
-  if (isTauriRuntime()) return api.canvasSave(doc);
-  const map = readLocalCanvases();
-  const updated: CanvasDocument = {
-    ...doc,
-    updatedAt: new Date().toISOString(),
-  };
-  map[doc.id] = updated;
-  writeLocalCanvases(map);
-  return {
-    id: updated.id,
-    name: updated.name,
-    updatedAt: updated.updatedAt || '',
-    nodeCount: updated.nodes.length,
-  };
-}
-
-async function storageDelete(id: string): Promise<void> {
-  if (isTauriRuntime()) return api.canvasDelete(id);
-  const map = readLocalCanvases();
-  delete map[id];
-  writeLocalCanvases(map);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// 4 种克制的卡片节点
-// ═══════════════════════════════════════════════════════════════════════════
 
 function NodeHeader({
   id,
@@ -474,6 +214,8 @@ function TextNode({ id, data, selected }: NodeProps<FlowNode>) {
 function ImageNode({ id, data, selected }: NodeProps<FlowNode>) {
   const { updateNode, runImage, getUpstream, openImageLightbox, saveImage, imageModelLabel, activeAutoNodeId } =
     useCanvasActions();
+  const imageUrl = imageNodeUrl(data);
+  const toast = useToastMsg();
   const fileRef = useRef<HTMLInputElement>(null);
   const upstream = getUpstream(id);
   const busy = Boolean(data.busy);
@@ -483,9 +225,12 @@ function ImageNode({ id, data, selected }: NodeProps<FlowNode>) {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    updateNode(id, { busy: true });
+    reader.onerror = () => updateNode(id, { busy: false, error: '图片读取失败' });
+    reader.onload = async () => {
       if (typeof reader.result === 'string') {
-        updateNode(id, { imageUrl: reader.result, error: '' });
+        const stored = await storeCanvasImage(reader.result, msg => toast(msg, 'warning'));
+        updateNode(id, { ...stored, busy: false, error: '' });
       }
     };
     reader.readAsDataURL(file);
@@ -544,6 +289,7 @@ function ImageNode({ id, data, selected }: NodeProps<FlowNode>) {
           <button
             type="button"
             className="hb-mini-btn"
+            disabled={busy}
             onClick={() => fileRef.current?.click()}
           >
             <Icon name="upload" size={12} /> 上传
@@ -561,13 +307,13 @@ function ImageNode({ id, data, selected }: NodeProps<FlowNode>) {
             {!busy && <Icon name="wand" size={12} />}
             <span>{busy ? '绘图中…' : 'AI 生成图片'}</span>
           </Button>
-          {data.imageUrl && (
+          {imageUrl && (
             <>
               <button
                 type="button"
                 className="hb-mini-btn nodrag nopan"
                 title="保存 PNG"
-                onClick={() => saveImage(data.title || '画布图片', data.imageUrl!)}
+                onClick={() => saveImage(data.title || '画布图片', imageUrl)}
               >
                 <Icon name="download" size={12} /> 保存
               </button>
@@ -575,7 +321,7 @@ function ImageNode({ id, data, selected }: NodeProps<FlowNode>) {
                 type="button"
                 className="hb-mini-btn nodrag nopan"
                 title="清空图片"
-                onClick={() => updateNode(id, { imageUrl: '' })}
+                onClick={() => updateNode(id, { imageUrl: '', imageLocalPath: undefined })}
               >
                 清空
               </button>
@@ -585,13 +331,13 @@ function ImageNode({ id, data, selected }: NodeProps<FlowNode>) {
 
         {data.error && <div className="hb-error-box">{data.error}</div>}
 
-        {data.imageUrl ? (
+        {imageUrl ? (
           <div
             className="hb-media-frame nodrag nopan"
-            onClick={() => openImageLightbox(data.imageUrl!, data.title)}
+            onClick={() => openImageLightbox(imageUrl, data.title)}
             title="点击放大查看"
           >
-            <img src={data.imageUrl} alt={data.title || '画布图片'} className="hb-img-preview" />
+            <img src={imageUrl} alt={data.title || '画布图片'} className="hb-img-preview" />
           </div>
         ) : (
           <div className="hb-media-empty">
@@ -686,7 +432,7 @@ function VideoNode({ id, data, selected }: NodeProps<FlowNode>) {
               </button>
             ))}
           </div>
-          <label className="hb-dur-custom" title="自定义生成秒数（Wan 3.0 支持 2~15s）">
+          <label className="hb-dur-custom" title="自定义生成秒数">
             <input
               type="number"
               min={2}
@@ -746,7 +492,7 @@ function VideoNode({ id, data, selected }: NodeProps<FlowNode>) {
 
         {!videoConfigured && !busy && !data.videoUrl && (
           <div className="hb-config-tip nodrag nopan">
-            <span>尚未配置视频生成模型 Key（推荐 Orbis Wan 3.0）</span>
+            <span>请先在设置中配置视频生成模型</span>
             <button type="button" onClick={() => setView('settings')}>
               去设置 →
             </button>
@@ -785,7 +531,7 @@ function VideoNode({ id, data, selected }: NodeProps<FlowNode>) {
           !busy && (
             <div className="hb-media-empty">
               <Icon name="video" size={20} />
-              <span>支持文生视频 / 首帧图生视频（Orbis Wan 3.0 等）</span>
+              <span>支持文生视频 / 首帧图生视频</span>
             </div>
           )
         )}
@@ -1197,7 +943,66 @@ function MergeNode({ id, data, selected }: NodeProps<FlowNode>) {
   );
 }
 
+function ComposeNode({ id, data, selected }: NodeProps<FlowNode>) {
+  const { updateNode, runCompose, activeAutoNodeId, openImageLightbox } = useCanvasActions();
+  const nodes = useNodes<FlowNode>();
+  const edges = useEdges();
+  const [editing, setEditing] = useState<string | null>(null);
+  const sources = composeSources(id, nodes, edges);
+  const base = data.composeLayout || defaultLayout;
+  const layout = { ...base, layers: syncComposeLayers(base, sources) };
+  const preview = composeUrl(data);
+  const modified = useRef(false);
+  const open = (layerId?: string) => {
+    modified.current = false;
+    const visible = [...layout.layers].reverse().filter(l => l.visible);
+    setEditing(layerId ?? visible.find(l => !l.locked)?.sourceNodeId ?? visible[0]?.sourceNodeId ?? '');
+  };
+  const change = (composeLayout: Layout) => {
+    if (editing !== null) modified.current = true;
+    updateNode(id, { composeLayout, composeDirty: true });
+  };
+  const run = (action: ComposeAction) => void runCompose(id, action);
+  const close = () => {
+    setEditing(null);
+    if (modified.current && data.composeDirty && sources.length) run('render');
+    modified.current = false;
+  };
+  return <div className={'hb-node cp-card ' + (selected ? 'is-selected ' : '') + (activeAutoNodeId === id ? 'is-autorun' : '')}>
+    <Handle type="target" position={Position.Left} className="hb-handle hb-handle-in" />
+    <NodeHeader id={id} kind="compose" title={data.title} icon="layers"
+      badge={layout.preset === 'custom' ? layout.width+'×'+layout.height : layout.preset} />
+    <div className="cp-body nodrag nopan nowheel">
+      <div className="cp-tools"><Preset {...{ layout, change }} />{sources.length} 个图层</div>
+      <div className="cp-preview">
+        <button className="cp-expand" aria-label="展开自由拖拽与坐标排版" onClick={() => open()}>
+          {preview ? <img src={preview} draggable={false} alt="拼装成图" />
+            : <span className="cp-empty">{sources.length ? '点击展开排版画板' : '连入图片、文本或便签'}<br/>自由拖拽图层，或输入精确坐标</span>}
+          <span className="cp-hint">点击展开自由拖拽与坐标排版</span>
+        </button>
+        {preview && <button className="cp-magnify" title="放大查看" aria-label="放大查看"
+          onClick={e => { e.stopPropagation(); openImageLightbox(preview, data.title); }}>
+          <Icon name="search" size={14} />
+        </button>}
+      </div>
+      <LayerList {...{ layout, change, sources }} compact selected={editing || ''} select={open} />
+      {data.composeDirty && preview && <span>{data.busy ? '正在更新高清预览…' : '排版已更新，预览为上次成图'}</span>}
+      {data.error && <div role="alert">{data.error}</div>}
+      <button className="cp-primary" onClick={() => open()}>打开排版画板</button>
+      <div className="cp-tools">
+        <button disabled={data.busy} onClick={() => run('render')}>{data.busy ? '处理中…' : '合成出图'}</button>
+        <button disabled={data.busy} onClick={() => run('export')}>导出 PNG</button>
+        <button disabled={data.busy} onClick={() => run('library')}>存素材库</button>
+      </div>
+      {editing !== null && <CanvasComposeEditorModal {...{ layout, change, sources, run }}
+        busy={data.busy} selected={editing} select={setEditing} close={close} />}
+    </div>
+    <Handle type="source" position={Position.Right} className="hb-handle hb-handle-out" />
+  </div>;
+}
+
 const NODE_TYPES = {
+  compose: ComposeNode,
   note: NoteNode,
   text: TextNode,
   image: ImageNode,
@@ -1217,22 +1022,21 @@ function HuabuWorkspace() {
   const toast = useToastMsg();
   const rf = useReactFlow<FlowNode, Edge>();
 
-  const [canvases, setCanvases] = useState<CanvasSummary[]>([]);
-  const [activeId, setActiveId] = useState<string>('');
-  const [canvasName, setCanvasName] = useState<string>('短视频创作流示例');
-  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'dirty'>('saved');
-  const [ready, setReady] = useState(false);
+  const {
+    active, activeId, canvasName, canvases, nodes, edges, viewport, saveState,
+    workflowRunning, workflowStep: workflowStepText, activeAutoNodeId,
+  } = useSyncExternalStore(canvasRuntime.subscribe, canvasRuntime.getSnapshot);
+  const {
+    setCanvasName, setNodes, setEdges, onNodesChange, onEdgesChange,
+    updateNode, deleteNode, disconnectEdge, getUpstream, runText, runImage, runVideo,
+    runTrim, runMerge, runCompose, stopWorkflowAll, runWorkflowAll,
+  } = active;
+  useEffect(() => { void canvasRuntime.initialize(); }, []);
   const [lightbox, setLightbox] = useState<{ src: string; title?: string } | null>(null);
   const [aiAssistOpen, setAiAssistOpen] = useState(false);
   const [aiPrefill, setAiPrefill] = useState<{ script: string; title: string }>({ script: '', title: '' });
-  const [workflowRunning, setWorkflowRunning] = useState(false);
-  const [workflowStepText, setWorkflowStepText] = useState('');
-  const [activeAutoNodeId, setActiveAutoNodeId] = useState('');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
-  const workflowCancelRef = useRef(false);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -1258,610 +1062,14 @@ function HuabuWorkspace() {
   }, [canvasAiPrefill]);
 
   const importInputRef = useRef<HTMLInputElement>(null);
-  const saveTimerRef = useRef<number | null>(null);
-  const pollTimersRef = useRef<Record<string, number>>({});
-  const nodesRef = useRef<FlowNode[]>(nodes);
-  const edgesRef = useRef<Edge[]>(edges);
-  nodesRef.current = nodes;
-  edgesRef.current = edges;
-
   const textCap = settings?.caps.find((c) => c.cap === 'text');
   const imageCap = settings?.caps.find((c) => c.cap === 'image');
   const videoCap = settings?.caps.find((c) => c.cap === 'videoGen');
 
   const textModelLabel = textCap?.model || '文本模型';
   const imageModelLabel = imageCap?.model || '出图模型';
-  const videoModelLabel = videoCap?.model || 'Wan 3.0';
+  const videoModelLabel = videoCap?.model || '未配置';
   const videoConfigured = Boolean(videoCap?.configured);
-
-  const clearAllPolls = useCallback(() => {
-    Object.values(pollTimersRef.current).forEach((t) => window.clearInterval(t));
-    pollTimersRef.current = {};
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      clearAllPolls();
-    };
-  }, [clearAllPolls]);
-
-  const applyDoc = useCallback(
-    (doc: CanvasDocument) => {
-      clearAllPolls();
-      setActiveId(doc.id);
-      setCanvasName(doc.name || '未命名画布');
-      // 清除上次意外中断遗留的 busy 状态
-      const cleanNodes: FlowNode[] = (doc.nodes || []).map((n: any) => ({
-        ...n,
-        data: { ...(n.data || {}), busy: false },
-      }));
-      setNodes(cleanNodes);
-      setEdges(doc.edges || []);
-      setSaveState('saved');
-      window.setTimeout(() => {
-        try {
-          rf.fitView({ padding: 0.16, duration: 280 });
-        } catch {
-          // 忽略未挂载前调用
-        }
-      }, 60);
-    },
-    [clearAllPolls, rf, setEdges, setNodes],
-  );
-
-  // 初始化加载画布列表
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const list = await storageList();
-        if (cancelled) return;
-        if (list.length === 0) {
-          const starter = createStarterCanvas();
-          const summary = await storageSave(starter);
-          if (cancelled) return;
-          setCanvases([summary]);
-          applyDoc(starter);
-        } else {
-          setCanvases(list);
-          const first = await storageLoad(list[0].id);
-          if (cancelled) return;
-          applyDoc(first);
-        }
-      } catch {
-        if (cancelled) return;
-        const starter = createStarterCanvas();
-        setCanvases([
-          {
-            id: starter.id,
-            name: starter.name,
-            updatedAt: starter.updatedAt || '',
-            nodeCount: starter.nodes.length,
-          },
-        ]);
-        applyDoc(starter);
-      } finally {
-        if (!cancelled) setReady(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [applyDoc]);
-
-  // 自动防抖保存（不保存任何运行时 busy 状态或敏感凭证）
-  const persistNow = useCallback(
-    async (id: string, name: string, curNodes: FlowNode[], curEdges: Edge[]) => {
-      if (!id) return;
-      setSaveState('saving');
-      try {
-        const sanitizedNodes = curNodes.map((n) => {
-          const { busy: _busy, ...restData } = n.data || {};
-          return {
-            id: n.id,
-            type: n.type,
-            position: n.position,
-            data: restData,
-          };
-        });
-        const summary = await storageSave({
-          id,
-          name: name.trim() || '未命名画布',
-          nodes: sanitizedNodes,
-          edges: curEdges.map((e) => ({
-            id: e.id,
-            source: e.source,
-            target: e.target,
-          })),
-        });
-        setCanvases((prev) => {
-          const rest = prev.filter((item) => item.id !== summary.id);
-          return [summary, ...rest];
-        });
-        setSaveState('saved');
-      } catch {
-        setSaveState('dirty');
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    if (!ready || !activeId) return;
-    setSaveState('dirty');
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      void persistNow(activeId, canvasName, nodes, edges);
-    }, 700);
-  }, [ready, activeId, canvasName, nodes, edges, persistNow]);
-
-  const updateNode = useCallback(
-    (id: string, patch: Partial<CanvasNodeData>) => {
-      setNodes((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
-      );
-    },
-    [setNodes],
-  );
-
-  const deleteNode = useCallback(
-    (id: string) => {
-      if (pollTimersRef.current[id]) {
-        window.clearInterval(pollTimersRef.current[id]);
-        delete pollTimersRef.current[id];
-      }
-      setNodes((prev) => prev.filter((n) => n.id !== id));
-      setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
-    },
-    [setEdges, setNodes],
-  );
-
-  const disconnectEdge = useCallback(
-    (sourceId: string, targetId: string) => {
-      setEdges((prev) => prev.filter((e) => !(e.source === sourceId && e.target === targetId)));
-      toast('已断开镜头连线', 'default');
-    },
-    [setEdges, toast],
-  );
-
-  const getUpstream = useCallback((targetId: string): UpstreamInfo => {
-    const incoming = edgesRef.current.filter((e) => e.target === targetId);
-    const byId = new Map(nodesRef.current.map((n) => [n.id, n]));
-    const texts: string[] = [];
-    const images: string[] = [];
-    const imageSet = new Set<string>();
-    const assetImages: string[] = [];
-    const directImageIds: string[] = [];
-    const videosRaw: { node: FlowNode; videoUrl: string }[] = [];
-    const seenVideo = new Set<string>();
-    for (const edge of incoming) {
-      const src = byId.get(edge.source);
-      if (!src) continue;
-      if (src.type === 'note') {
-        const t = (src.data.content || '').trim();
-        if (t) texts.push(t);
-      } else if (src.type === 'text') {
-        const t = (src.data.output || src.data.prompt || '').trim();
-        if (t) texts.push(t);
-      } else if (src.type === 'image') {
-        directImageIds.push(src.id);
-        const img = (src.data.imageUrl || '').trim();
-        if (img && !imageSet.has(img)) {
-          imageSet.add(img);
-          images.push(img);
-        }
-      } else if (src.type === 'video' || src.type === 'trim' || src.type === 'merge') {
-        const vUrl = (src.data.trimmedLocalPath || src.data.mergedLocalPath || src.data.videoUrl || '').trim();
-        if (vUrl && !seenVideo.has(src.id)) {
-          seenVideo.add(src.id);
-          videosRaw.push({ node: src, videoUrl: vUrl });
-        }
-      }
-    }
-
-    // 关键增强：对直接连入的首帧图节点自动向上回溯 1 跳，把关联的数字资产定妆图一并透传给视频节点（保持全片角色/场景统一）
-    for (const imgNodeId of directImageIds) {
-      const parentEdges = edgesRef.current.filter((e) => e.target === imgNodeId);
-      for (const pe of parentEdges) {
-        const parent = byId.get(pe.source);
-        if (parent?.type === 'image') {
-          const assetImg = (parent.data.imageUrl || '').trim();
-          if (assetImg && !imageSet.has(assetImg)) {
-            imageSet.add(assetImg);
-            assetImages.push(assetImg);
-          }
-        }
-      }
-    }
-
-    videosRaw.sort((a, b) => (a.node.position?.y || 0) - (b.node.position?.y || 0));
-    const videos: UpstreamVideoClip[] = videosRaw.map(({ node, videoUrl }) => ({
-      id: node.id,
-      title: node.data.title || '分镜视频',
-      videoUrl,
-    }));
-    return { texts, images, assetImages, videos };
-  }, []);
-
-  const runText = useCallback(
-    async (id: string): Promise<boolean> => {
-      const node = nodesRef.current.find((n) => n.id === id);
-      if (!node) return false;
-      const upstream = getUpstream(id);
-      const prompt = (node.data.prompt || '').trim();
-      if (!prompt && upstream.texts.length === 0) {
-        toast('请填写指令或连接上游便签/文本节点', 'warning');
-        return false;
-      }
-      updateNode(id, { busy: true, error: '' });
-      try {
-        const res = await api.canvasRunText({
-          prompt,
-          upstreamTexts: upstream.texts,
-        });
-        updateNode(id, { busy: false, output: res.text, model: res.model, error: '' });
-        return true;
-      } catch (err: any) {
-        updateNode(id, { busy: false, error: err?.message || String(err) || '文本生成失败' });
-        return false;
-      }
-    },
-    [getUpstream, toast, updateNode],
-  );
-
-  const runImage = useCallback(
-    async (id: string): Promise<boolean> => {
-      const node = nodesRef.current.find((n) => n.id === id);
-      if (!node) return false;
-      const upstream = getUpstream(id);
-      const localPrompt = (node.data.prompt || '').trim();
-      const combinedPrompt = [upstream.texts.join('\n'), localPrompt]
-        .filter((s) => s.trim().length > 0)
-        .join('\n');
-      if (!combinedPrompt) {
-        toast('请输入画面提示词，或连接上游文本节点', 'warning');
-        return false;
-      }
-      updateNode(id, { busy: true, error: '' });
-      try {
-        const res = await api.canvasRunImage({
-          prompt: combinedPrompt,
-          aspect: node.data.aspect || '16:9',
-          refImages: upstream.images.slice(0, 3),
-        });
-        const firstB64 = res?.images?.[0]?.b64;
-        if (!firstB64) {
-          throw new Error(res?.error || '模型未返回图片数据');
-        }
-        const dataUrl = firstB64.startsWith('data:')
-          ? firstB64
-          : `data:image/png;base64,${firstB64}`;
-        updateNode(id, {
-          busy: false,
-          imageUrl: dataUrl,
-          model: res.model || imageModelLabel,
-          error: '',
-        });
-        return true;
-      } catch (err: any) {
-        updateNode(id, { busy: false, error: err?.message || String(err) || '图片生成失败' });
-        return false;
-      }
-    },
-    [getUpstream, imageModelLabel, toast, updateNode],
-  );
-
-  const runVideo = useCallback(
-    async (id: string): Promise<boolean> => {
-      const node = nodesRef.current.find((n) => n.id === id);
-      if (!node) return false;
-      const upstream = getUpstream(id);
-      const localPrompt = (node.data.prompt || '').trim();
-      const combinedPrompt = [upstream.texts.join('\n'), localPrompt]
-        .filter((s) => s.trim().length > 0)
-        .join('\n');
-      if (!combinedPrompt && upstream.images.length === 0) {
-        toast('请输入视频画面描述，或连接上游文本/图片节点', 'warning');
-        return false;
-      }
-      if (pollTimersRef.current[id]) {
-        window.clearInterval(pollTimersRef.current[id]);
-        delete pollTimersRef.current[id];
-      }
-      updateNode(id, {
-        busy: true,
-        error: '',
-        progress: 12,
-        statusText: '正在提交视频生成任务…',
-      });
-      try {
-        const refUrls = (node.data.refImageUrl || '')
-          .split(/[\s,]+/)
-          .map((s) => s.trim())
-          .filter((s) => s.startsWith('http://') || s.startsWith('https://'));
-        const allRefImages = [...upstream.images, ...upstream.assetImages].slice(0, 10);
-        if (allRefImages.length > 0) {
-          updateNode(id, {
-            statusText: `正在自动上传 ${allRefImages.length} 张参考图并提交视频任务…`,
-          });
-        }
-        const start = await api.canvasVideoStart({
-          prompt: combinedPrompt,
-          firstFrameImage: upstream.images[0] || null,
-          lastFrameImage: upstream.images.length >= 2 ? upstream.images[1] : null,
-          aspectRatio: node.data.aspect || '16:9',
-          duration: node.data.duration || 5,
-          resolution: node.data.resolution || '720p',
-          generateAudio: Boolean(node.data.generateAudio),
-          referenceUrls: refUrls,
-          referenceImages: allRefImages,
-        });
-        if (start.videoUrl) {
-          updateNode(id, {
-            busy: false,
-            videoUrl: start.videoUrl,
-            model: start.model,
-            progress: 100,
-            statusText: '视频生成完成',
-            error: '',
-          });
-          toast('视频已生成完成', 'success');
-          return true;
-        }
-        updateNode(id, {
-          taskId: start.taskId,
-          model: start.model,
-          progress: 20,
-          statusText: '任务已提交，等待视频渲染…',
-        });
-
-        return await new Promise<boolean>((resolve) => {
-          let finished = false;
-          const done = (ok: boolean) => {
-            if (finished) return;
-            finished = true;
-            if (pollTimersRef.current[id]) {
-              window.clearInterval(pollTimersRef.current[id]);
-              delete pollTimersRef.current[id];
-            }
-            resolve(ok);
-          };
-          const timer = window.setInterval(async () => {
-            try {
-              const st = await api.canvasVideoStatus(start.taskId);
-              if (st.status === 'succeeded' && st.videoUrl) {
-                updateNode(id, {
-                  busy: false,
-                  videoUrl: st.videoUrl,
-                  progress: 100,
-                  statusText: '视频生成完成',
-                  error: '',
-                });
-                toast(`「${node.data.title || 'AI 视频'}」生成完成`, 'success');
-                done(true);
-              } else if (st.status === 'failed') {
-                updateNode(id, {
-                  busy: false,
-                  progress: 0,
-                  error: st.error || st.message || '视频生成失败',
-                });
-                done(false);
-              } else {
-                updateNode(id, {
-                  progress: st.progress || 45,
-                  statusText: st.message || 'AI 正在渲染视频帧…',
-                });
-              }
-            } catch (pollErr: any) {
-              updateNode(id, {
-                busy: false,
-                error: pollErr?.message || String(pollErr) || '查询视频进度失败',
-              });
-              done(false);
-            }
-          }, 3200);
-          pollTimersRef.current[id] = timer;
-        });
-      } catch (err: any) {
-        updateNode(id, {
-          busy: false,
-          progress: 0,
-          error: err?.message || String(err) || '提交视频任务失败',
-        });
-        return false;
-      }
-    },
-    [getUpstream, toast, updateNode],
-  );
-
-  const runTrim = useCallback(
-    async (id: string): Promise<boolean> => {
-      const node = nodesRef.current.find((n) => n.id === id);
-      if (!node) return false;
-      const upstream = getUpstream(id);
-      const clip = upstream.videos[0];
-      if (!clip?.videoUrl) {
-        toast('请先生成上游视频，或将「AI 视频」节点连线到本裁剪节点', 'warning');
-        return false;
-      }
-      const mode: 'manual' | 'ai' = node.data.trimMode === 'ai' ? 'ai' : 'manual';
-      if (mode === 'ai' && !(node.data.prompt || '').trim()) {
-        toast('请填写裁剪要求（如：保留前 2.5 秒 / 只保留拥抱画面）', 'warning');
-        return false;
-      }
-      updateNode(id, { busy: true, error: '' });
-      try {
-        const res = await api.canvasTrimVideo({
-          videoUrl: clip.videoUrl,
-          mode,
-          startSec: typeof node.data.trimStart === 'number' ? node.data.trimStart : 0,
-          endSec: typeof node.data.trimEnd === 'number' ? node.data.trimEnd : 3,
-          instruction: (node.data.prompt || '').trim(),
-          outputName: (node.data.title || clip.title || '裁剪片段').trim(),
-        });
-        updateNode(id, {
-          busy: false,
-          error: '',
-          trimStart: Number(res.startSec.toFixed(1)),
-          trimEnd: Number(res.endSec.toFixed(1)),
-          trimmedLocalPath: res.localPath,
-          trimmedFileName: res.fileName,
-          trimmedDurationSec: res.durationSec,
-          trimmedOriginalSec: res.originalDurationSec,
-          trimmedReason: res.reason,
-          videoUrl: res.localPath,
-        });
-        toast(`裁剪完成：${res.startSec.toFixed(1)}s ~ ${res.endSec.toFixed(1)}s（共 ${res.durationSec.toFixed(1)}s）`, 'success');
-        return true;
-      } catch (err: any) {
-        updateNode(id, {
-          busy: false,
-          error: err?.message || String(err) || '视频裁剪失败',
-        });
-        return false;
-      }
-    },
-    [getUpstream, toast, updateNode],
-  );
-
-  const runMerge = useCallback(
-    async (id: string): Promise<boolean> => {
-      const node = nodesRef.current.find((n) => n.id === id);
-      if (!node) return false;
-      const upstream = getUpstream(id);
-      if (!upstream.videos.length) {
-        toast('请先生成上游分镜视频，或把视频节点连线到本合成节点', 'warning');
-        return false;
-      }
-      const customOrder = Array.isArray(node.data.clipOrder) ? node.data.clipOrder : [];
-      const rank = new Map<string, number>();
-      customOrder.forEach((cid, i) => rank.set(cid, i));
-      const sortedClips = [...upstream.videos].sort((a, b) => {
-        const ra = rank.has(a.id) ? rank.get(a.id)! : 10_000;
-        const rb = rank.has(b.id) ? rank.get(b.id)! : 10_000;
-        return ra - rb;
-      });
-      updateNode(id, { busy: true, error: '' });
-      try {
-        const res = await api.canvasMergeVideos({
-          clips: sortedClips.map((c) => ({ title: c.title, url: c.videoUrl })),
-          outputName: (node.data.title || canvasName || 'AI画布成片').trim(),
-          aspect: node.data.aspect || '9:16',
-          transition: node.data.transition || 'cut',
-        });
-        updateNode(id, {
-          busy: false,
-          error: '',
-          mergedLocalPath: res.localPath,
-          mergedFileName: res.fileName,
-          mergedClipCount: res.clipCount,
-          mergedFileSize: res.fileSize,
-          videoUrl: res.localPath,
-        });
-        toast(`已成功拼接 ${res.clipCount} 个分镜，生成完整成片 MP4`, 'success');
-        return true;
-      } catch (err: any) {
-        updateNode(id, {
-          busy: false,
-          error: err?.message || String(err) || '视频合成失败',
-        });
-        return false;
-      }
-    },
-    [canvasName, getUpstream, toast, updateNode],
-  );
-
-  const stopWorkflowAll = useCallback(() => {
-    workflowCancelRef.current = true;
-    clearAllPolls();
-    setNodes((prev) => prev.map((n) => (n.data?.busy ? { ...n, data: { ...n.data, busy: false } } : n)));
-    setWorkflowRunning(false);
-    setWorkflowStepText('');
-    setActiveAutoNodeId('');
-    toast('已停止一键顺序执行', 'warning');
-  }, [clearAllPolls, setNodes, toast]);
-
-  const runWorkflowAll = useCallback(async () => {
-    if (workflowRunning) return;
-    const ordered = computeWorkflowExecutionOrder(nodesRef.current, edgesRef.current);
-    if (!ordered.length) {
-      toast('当前画布暂无可执行的 AI 节点', 'warning');
-      return;
-    }
-
-    // 过滤出待执行节点：自动跳过已有生成结果的文本/图片/视频节点（避免重复消耗），
-    // 若上游有任何新视频将要生成，则末端 merge 节点也会加入队列自动合成最新成片。
-    let willGenerateNewVideo = false;
-    const queue: FlowNode[] = [];
-    for (const n of ordered) {
-      if (n.type === 'text') {
-        if (!(n.data.output || '').trim()) queue.push(n);
-      } else if (n.type === 'image') {
-        if (!(n.data.imageUrl || '').trim()) queue.push(n);
-      } else if (n.type === 'video') {
-        if (!(n.data.videoUrl || '').trim()) {
-          queue.push(n);
-          willGenerateNewVideo = true;
-        }
-      } else if (n.type === 'trim') {
-        if (!(n.data.trimmedLocalPath || '').trim() || willGenerateNewVideo) {
-          queue.push(n);
-          willGenerateNewVideo = true;
-        }
-      } else if (n.type === 'merge') {
-        if (!(n.data.mergedLocalPath || '').trim() || willGenerateNewVideo) {
-          queue.push(n);
-        }
-      }
-    }
-
-    if (!queue.length) {
-      toast('当前工作流所有节点均已有生成结果；如需重跑可先清空对应节点或单点重新生成', 'default');
-      return;
-    }
-
-    workflowCancelRef.current = false;
-    setWorkflowRunning(true);
-    let okCount = 0;
-    let failCount = 0;
-
-    try {
-      for (let i = 0; i < queue.length; i++) {
-        if (workflowCancelRef.current) break;
-        const target = queue[i];
-        const label = target.data.title || target.type || `节点 ${i + 1}`;
-        setActiveAutoNodeId(target.id);
-        setWorkflowStepText(`${i + 1}/${queue.length} · ${label}`);
-
-        // 等待一帧确保 React state 与 nodesRef 同步完上游刚产出的图像/视频
-        await new Promise((r) => window.setTimeout(r, 80));
-        if (workflowCancelRef.current) break;
-
-        let ok = false;
-        if (target.type === 'text') ok = await runText(target.id);
-        else if (target.type === 'image') ok = await runImage(target.id);
-        else if (target.type === 'video') ok = await runVideo(target.id);
-        else if (target.type === 'trim') ok = await runTrim(target.id);
-        else if (target.type === 'merge') ok = await runMerge(target.id);
-
-        if (ok) okCount += 1;
-        else failCount += 1;
-      }
-
-      if (!workflowCancelRef.current) {
-        if (failCount === 0) {
-          toast(`工作流一键执行完成！共成功运行 ${okCount} 个节点`, 'success');
-        } else {
-          toast(`工作流执行结束：成功 ${okCount} 个，失败 ${failCount} 个（可查看红色节点报错）`, 'warning');
-        }
-      }
-    } finally {
-      setWorkflowRunning(false);
-      setWorkflowStepText('');
-      setActiveAutoNodeId('');
-    }
-  }, [runImage, runMerge, runText, runTrim, runVideo, toast, workflowRunning]);
 
   const copyText = useCallback(
     (text: string) => {
@@ -1876,7 +1084,7 @@ function HuabuWorkspace() {
   const saveImage = useCallback(
     async (title: string, dataUrl: string) => {
       try {
-        const saved = await api.saveImageFile(title, dataUrl);
+        const saved = await api.saveImageFile(title, await referenceData(dataUrl));
         if (saved) toast('图片已保存', 'success');
       } catch (err: any) {
         toast(err?.message || '保存图片失败', 'danger');
@@ -1906,7 +1114,7 @@ function HuabuWorkspace() {
 
   const addNode = useCallback(
     (kind: CanvasNodeKind) => {
-      const count = nodesRef.current.length;
+      const count = active.getState().nodes.length;
       const offset = (count % 5) * 32;
       let pos = { x: 160 + offset, y: 120 + offset };
       try {
@@ -1937,6 +1145,7 @@ function HuabuWorkspace() {
           trimEnd: 3,
           prompt: '',
         },
+        compose: { title: '图片拼装', composeLayout: defaultLayout },
         merge: {
           title: '完整成片合成',
           aspect: '9:16',
@@ -1951,40 +1160,47 @@ function HuabuWorkspace() {
       };
       setNodes((prev) => [...prev, newNode]);
     },
-    [rf, setNodes],
+    [active, rf, setNodes],
   );
 
   const handleNewCanvas = async () => {
-    if (activeId) await persistNow(activeId, canvasName, nodes, edges);
     const fresh: CanvasDocument = {
       id: uid('canvas'),
       name: `空白画布 ${canvases.length + 1}`,
       updatedAt: new Date().toISOString(),
-      nodes: [
-        {
-          id: uid('n_note'),
-          type: 'note',
-          position: { x: 120, y: 140 },
-          data: { title: '灵感便签', content: '' },
-        },
-      ],
+      nodes: [],
       edges: [],
     };
-    const summary = await storageSave(fresh);
-    setCanvases((prev) => [summary, ...prev]);
-    applyDoc(fresh);
+    await canvasRuntime.add(fresh);
     toast('已新建画布', 'success');
   };
 
   const handleApplyAiPlan = async (plan: CanvasAiPlanResp, mode: 'new' | 'append' | 'replace') => {
+    const prevById = new Map(active.getState().nodes.map(n => [n.id, n]));
+    const incoming = plan.nodes as FlowNode[];
+    const planned = incoming.map(n => {
+      if (n.type !== 'compose') return n;
+      const old = mode === 'replace' ? prevById.get(n.id) : undefined;
+      const prior = old?.type === 'compose' ? old.data : undefined;
+      const sources = composeSources(n.id, incoming, plan.edges);
+      const composeLayout = applyComposePlan(n.data, sources, prior?.composeLayout);
+      const data: CanvasNodeData = {
+        title: n.data.title || prior?.title || '图片拼装', composeLayout,
+        composedLocalPath: prior?.composedLocalPath, composedDataUrl: prior?.composedDataUrl,
+        composeDirty: prior?.composeDirty,
+      };
+      return { ...n, data };
+    });
     if (mode === 'replace') {
       // 原地 AI 优化当前画布：按 id 无损保留原节点已生成的图片 / 视频 / 合成成片资产
-      const prevById = new Map(nodesRef.current.map((n) => [n.id, n]));
-      const mergedNodes: FlowNode[] = (plan.nodes || []).map((n: any) => {
+      const mergedNodes: FlowNode[] = planned.map(n => {
         const old = prevById.get(n.id);
         const nextData: CanvasNodeData = { ...(n.data || {}), busy: false };
         if (old?.data) {
-          if (!nextData.imageUrl && old.data.imageUrl) nextData.imageUrl = old.data.imageUrl;
+          if (n.type === 'image' && old.type === 'image' && !nextData.imageUrl && !nextData.imageLocalPath) {
+            nextData.imageUrl = old.data.imageUrl;
+            nextData.imageLocalPath = old.data.imageLocalPath;
+          }
           if (!nextData.videoUrl && old.data.videoUrl) nextData.videoUrl = old.data.videoUrl;
           if (!nextData.trimmedLocalPath && old.data.trimmedLocalPath) {
             nextData.trimmedLocalPath = old.data.trimmedLocalPath;
@@ -2005,6 +1221,14 @@ function HuabuWorkspace() {
         }
         return { ...n, data: nextData };
       });
+      for (const n of mergedNodes) {
+        const prior = prevById.get(n.id)?.data;
+        if (n.type !== 'compose' || !prior || !composeUrl(prior)) continue;
+        const before = composeSources(n.id, active.getState().nodes, active.getState().edges);
+        const after = composeSources(n.id, mergedNodes, plan.edges);
+        n.data.composeDirty ||= !sameInputs(before, after) ||
+          JSON.stringify(prior.composeLayout) !== JSON.stringify(n.data.composeLayout);
+      }
       if (plan.canvasName) setCanvasName(plan.canvasName);
       setNodes(mergedNodes);
       setEdges(plan.edges || []);
@@ -2019,24 +1243,21 @@ function HuabuWorkspace() {
       return;
     }
     if (mode === 'new') {
-      if (activeId) await persistNow(activeId, canvasName, nodes, edges);
       const doc: CanvasDocument = {
         id: uid('canvas'),
         name: plan.canvasName || 'AI 搭建工作流',
         updatedAt: new Date().toISOString(),
-        nodes: plan.nodes,
+        nodes: planned,
         edges: plan.edges,
       };
-      const summary = await storageSave(doc);
-      setCanvases((prev) => [summary, ...prev]);
-      applyDoc(doc);
+      await canvasRuntime.add(doc);
       toast(plan.summary || 'AI 已自动搭建完成画布工作流', 'success');
       return;
     }
     // 追加到当前画布：自动偏移到现有节点下方避免重叠
-    const maxY = nodesRef.current.reduce((acc, n) => Math.max(acc, (n.position?.y || 0) + 420), 0);
-    const offsetY = nodesRef.current.length ? maxY + 60 : 0;
-    const shiftedNodes: FlowNode[] = (plan.nodes || []).map((n: any) => ({
+    const maxY = active.getState().nodes.reduce((acc, n) => Math.max(acc, (n.position?.y || 0) + 420), 0);
+    const offsetY = active.getState().nodes.length ? maxY + 60 : 0;
+    const shiftedNodes: FlowNode[] = planned.map(n => ({
       ...n,
       position: { x: n.position?.x || 60, y: (n.position?.y || 60) + offsetY },
     }));
@@ -2054,10 +1275,8 @@ function HuabuWorkspace() {
 
   const handleSwitchCanvas = async (targetId: string) => {
     if (!targetId || targetId === activeId) return;
-    if (activeId) await persistNow(activeId, canvasName, nodes, edges);
     try {
-      const doc = await storageLoad(targetId);
-      applyDoc(doc);
+      await canvasRuntime.switchTo(targetId);
     } catch (err: any) {
       toast(err?.message || '切换画布失败', 'danger');
     }
@@ -2070,11 +1289,7 @@ function HuabuWorkspace() {
       return;
     }
     try {
-      await storageDelete(activeId);
-      const remaining = canvases.filter((c) => c.id !== activeId);
-      setCanvases(remaining);
-      const next = await storageLoad(remaining[0].id);
-      applyDoc(next);
+      await canvasRuntime.remove(activeId);
       toast('已删除画布', 'success');
     } catch (err: any) {
       toast(err?.message || '删除画布失败', 'danger');
@@ -2086,7 +1301,7 @@ function HuabuWorkspace() {
       name: canvasName,
       exportedAt: new Date().toISOString(),
       nodes: nodes.map((n) => {
-        const { busy: _busy, ...rest } = n.data || {};
+        const { busy: _busy, composedDataUrl: _preview, ...rest } = n.data || {};
         return { id: n.id, type: n.type, position: n.position, data: rest };
       }),
       edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
@@ -2120,9 +1335,7 @@ function HuabuWorkspace() {
           nodes: parsed.nodes,
           edges: parsed.edges,
         };
-        const summary = await storageSave(doc);
-        setCanvases((prev) => [summary, ...prev]);
-        applyDoc(doc);
+        await canvasRuntime.add(doc);
         toast(`已导入画布「${doc.name}」`, 'success');
       } catch (err: any) {
         toast(err?.message || '导入画布 JSON 失败', 'danger');
@@ -2141,6 +1354,7 @@ function HuabuWorkspace() {
       runImage,
       runVideo,
       runTrim,
+      runCompose,
       runMerge,
       getUpstream,
       copyText,
@@ -2161,6 +1375,7 @@ function HuabuWorkspace() {
       runImage,
       runVideo,
       runTrim,
+      runCompose,
       runMerge,
       getUpstream,
       copyText,
@@ -2174,6 +1389,7 @@ function HuabuWorkspace() {
     ],
   );
 
+  if (!activeId) return <Spinner />;
   return (
     <CanvasActionsContext.Provider value={actions}>
       <div className="hb-stage">
@@ -2319,7 +1535,10 @@ function HuabuWorkspace() {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
-            fitView
+            key={activeId}
+            fitView={!viewport}
+            defaultViewport={viewport ?? undefined}
+            onMoveEnd={(_, next) => active.setViewport(next)}
             fitViewOptions={{ padding: 0.16 }}
             minZoom={0.25}
             maxZoom={1.8}
@@ -2394,6 +1613,10 @@ function HuabuWorkspace() {
           >
             <Icon name="layers" size={15} />
             <span>视频合成</span>
+          </button>
+          <button type="button" className="hb-dock-btn hb-dock-compose" onClick={() => addNode('compose')}>
+            <Icon name="layers" size={15} />
+            <span>图片拼装</span>
           </button>
           <span className="hb-dock-sep" />
           <button

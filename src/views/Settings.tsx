@@ -243,7 +243,7 @@ export default function Settings() {
   function startNewCapabilityConfig(cap: CapId) {
     invalidateModelDiscovery();
     const defaultProtocol: ProviderDraftRequest['protocol'] =
-      cap === 'videoGen' ? 'orbis-video-tasks' : 'openai-chat-completions';
+      cap === 'videoGen' ? 'openai-video-generations' : 'openai-chat-completions';
     setProviderDraft({ mode: 'create', cap, label: '', baseURL: '', protocol: defaultProtocol, apiKey: '', models: [] });
     setAvailableModelIds([]);
     setManualModelId('');
@@ -541,7 +541,7 @@ export default function Settings() {
                   <div className="ai-model-card-current">
                     {current
                       ? `${current.providerLabel} · ${currentIsLocalCli ? current.modelLabel : current.model}`
-                      : `${summary?.providerLabel ?? '未配置'} · ${summary?.model ?? '未选择模型'}`}
+                      : `${summary?.providerLabel || '未配置'} · ${summary?.model || '未选择模型'}`}
                   </div>
                   <span className={`ai-model-status ${status === '未配置' ? 'empty' : status === '已验证' ? 'verified' : 'saved'}`}>{status}</span>
                   <Button className="ai-model-edit-button" size="sm" variant="bordered" onPress={() => openCapabilitySettings(cap)}>修改模型</Button>
@@ -656,17 +656,9 @@ export default function Settings() {
                           aria-label="API 根地址"
                           value={providerDraft.baseURL}
                           onValueChange={(value) => updateProviderRequestConfig({ baseURL: value })}
-                          placeholder={
-                            configModalCap === 'videoGen'
-                              ? 'https://api.orbiorbi.com/v1（Orbis AI · Wan 3.0）或通用视频接口地址'
-                              : 'https://api.example.com/v1'
-                          }
+                          placeholder="https://api.example.com/v1"
                         />
-                        <small>
-                          {configModalCap === 'videoGen'
-                            ? '推荐使用 Orbis AI 中转（https://api.orbiorbi.com/v1，默认模型 wan-3.0），也兼容火山方舟及通用视频中转。'
-                            : '填写服务提供方给出的 API 根地址。'}
-                        </small>
+                        <small>填写服务提供方给出的 API 根地址。</small>
                       </label>
                       <label className="provider-field">
                         <span>接口协议</span>
@@ -682,7 +674,7 @@ export default function Settings() {
                         >
                           {configModalCap === 'videoGen' ? (
                             <>
-                              <option value="orbis-video-tasks">Orbis AI 异步任务（/v1/tasks · Wan 3.0 推荐）</option>
+                              <option value="orbis-video-tasks">Orbis AI 异步任务（/v1/tasks）</option>
                               <option value="volcengine-ark-video">火山方舟 · 原生视频协议</option>
                               <option value="openai-video-generations">即梦 / 通用视频中转（/videos/generations）</option>
                             </>

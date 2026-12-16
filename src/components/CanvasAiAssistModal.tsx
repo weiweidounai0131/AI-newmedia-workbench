@@ -10,7 +10,8 @@ import {
   Spinner,
   Textarea,
 } from '@heroui/react';
-import { api, type CanvasAiPlanResp } from '../api/client';
+import { storeCanvasImage } from '../lib/canvasImages';
+import { api, type CanvasAiPlanResp, type WorkflowMode } from '../api/client';
 import { useApp, type LibFile } from '../store/appStore';
 import { Icon } from '../icons';
 import { useToastMsg } from '../lib/ui';
@@ -42,6 +43,11 @@ interface Props {
   currentEdges?: { source: string; target: string }[];
   onApplyPlan: (plan: CanvasAiPlanResp, mode: 'new' | 'append' | 'replace') => void | Promise<void>;
 }
+
+const POSTER_PROMPTS = [
+  { label: '单张海报', text: '拆分背景、主视觉、主标题和卖点文案，连入图片拼装。' },
+  { label: '系列封面', text: '按主题拆分系列封面，统一视觉风格，每张封面独立拼装。' },
+];
 
 const OPTIMIZE_PRESETS = [
   '在末尾新增一个品牌/产品收尾镜头，并连线汇入成片合成',
@@ -94,8 +100,12 @@ export function CanvasAiAssistModal({
   const [refVisuals, setRefVisuals] = useState<RefVisual[]>([]);
 
   // 模块 3：要求
-  const [instruction, setInstruction] = useState(PRESET_PROMPTS[0].text);
-  const [aspect, setAspect] = useState<'9:16' | '16:9' | '1:1'>('9:16');
+  const [workflowMode, setWorkflowMode] = useState<WorkflowMode>('auto');
+  const [instruction, setInstruction] = useState('');
+  const hasPoster = currentNodes.some(n => n.type === 'compose');
+  const presets = workflowMode === 'poster' ? POSTER_PROMPTS
+    : workflowMode === 'video' ? [PRESET_PROMPTS[0], PRESET_PROMPTS[2]] : PRESET_PROMPTS;
+  const [aspect, setAspect] = useState('9:16');
   const [applyMode, setApplyMode] = useState<'new' | 'append'>('new');
 
   // 统一子导入弹窗开关
@@ -297,11 +307,17 @@ export function CanvasAiAssistModal({
         ? [{ title: contentTitle || '输入内容', content: trimmedContent }]
         : [];
       const plan = await api.canvasAiPlan({
+        workflowMode,
         instruction: instruction.trim(),
         texts,
         images: refVisuals.map((im) => ({ name: im.name, dataUrl: im.dataUrl })),
         aspect,
       });
+      for (const node of plan.nodes) {
+        if (node.type === 'image' && node.data?.imageUrl) {
+          Object.assign(node.data, await storeCanvasImage(node.data.imageUrl, msg => toast(msg, 'warning')));
+        }
+      }
       await onApplyPlan(plan, applyMode);
       onClose();
     } catch (err: any) {
@@ -337,7 +353,16 @@ export function CanvasAiAssistModal({
           resolution: typeof d.resolution === 'string' ? d.resolution : undefined,
           generateAudio: typeof d.generateAudio === 'boolean' ? d.generateAudio : undefined,
           transition: typeof d.transition === 'string' ? d.transition : undefined,
-          hasMedia: Boolean(d.imageUrl || d.videoUrl || d.mergedLocalPath),
+          ...(n.type === 'compose' && {
+            composePreset: d.composeLayout?.preset || '3:4',
+            composeWidth: d.composeLayout?.width || 1080,
+            composeHeight: d.composeLayout?.height || 1440,
+            composeLayerCount: new Set(currentEdges.filter(e => e.target === n.id &&
+              currentNodes.some(src => src.id === e.source && ['image', 'note', 'text'].includes(src.type || '')))
+              .map(e => e.source)).size,
+          }),
+          hasMedia: Boolean(d.imageLocalPath || d.imageUrl || d.composedLocalPath || d.composedDataUrl ||
+            d.videoUrl || d.trimmedLocalPath || d.mergedLocalPath),
         };
       });
       const plan = await api.canvasAiOptimize({
@@ -377,12 +402,24 @@ export function CanvasAiAssistModal({
                 <div>
                   <div style={{ fontSize: 16, fontWeight: 700 }}>AI 辅助搭流</div>
                   <div className="tiny" style={{ fontWeight: 400, marginTop: 1 }}>
-                    按「输入内容 → 参考视频/参考图 → 要求」三步配置，AI 自动盘点资产并搭建图片或视频工作流
+                    导入内容或参考图，搭建海报或短视频工作流
                   </div>
                 </div>
               </ModalHeader>
 
               <ModalBody>
+                <div className="hb-seg" role="group" aria-label="工作流模式" style={{ alignSelf: 'flex-start' }}>
+                  {(['auto', 'video', 'poster'] as const).map((mode, i) => (
+                    <button key={mode} type="button" disabled={planning} aria-pressed={workflowMode === mode}
+                      className={`hb-seg-btn ${mode === workflowMode ? 'active' : ''}`}
+                      onClick={() => {
+                        if (mode === workflowMode) return;
+                        if (presets.some(p => p.text === instruction)) setInstruction('');
+                        setWorkflowMode(mode);
+                        setAspect(mode === 'poster' ? '3:4' : '9:16');
+                      }}>{['自动判断', '短视频', '海报拼装'][i]}</button>
+                  ))}
+                </div>
                 {/* 隐藏文件选择器 */}
                 <input
                   ref={localDocRef}
@@ -579,7 +616,7 @@ export function CanvasAiAssistModal({
                   <div className="hb-ai-sec-head">
                     <strong>3. 要求</strong>
                     <div className="hb-ai-presets">
-                      {PRESET_PROMPTS.map((p) => (
+                      {presets.map((p) => (
                         <button
                           key={p.label}
                           type="button"
@@ -596,7 +633,7 @@ export function CanvasAiAssistModal({
                     maxRows={6}
                     value={instruction}
                     onValueChange={setInstruction}
-                    placeholder="描述你希望 AI 如何搭建工作流（图片工作流或视频工作流均可）…"
+                    placeholder={workflowMode === 'poster' ? '描述海报主题、画幅和图层，例如背景、Logo、标题文案…' : '描述工作流目标，或选择上方模板…'}
                     isDisabled={planning}
                   />
 
@@ -604,7 +641,7 @@ export function CanvasAiAssistModal({
                     <div className="hb-ai-opt">
                       <span className="tiny">默认画面比例：</span>
                       <div className="hb-seg">
-                        {(['9:16', '16:9', '1:1'] as const).map((r) => (
+                        {(workflowMode === 'video' ? ['9:16', '16:9', '1:1'] : ['9:16', '16:9', '1:1', '3:4', '4:3']).map((r) => (
                           <button
                             key={r}
                             type="button"
@@ -653,7 +690,7 @@ export function CanvasAiAssistModal({
                       </span>
                     </div>
                     <div className="hb-ai-presets">
-                      {OPTIMIZE_PRESETS.map((tip) => (
+                      {(hasPoster ? ['增加独立副标题图层', '将主标题水平居中', '把 Logo 移到左上角'] : OPTIMIZE_PRESETS).map((tip) => (
                         <button
                           key={tip}
                           type="button"
@@ -671,7 +708,7 @@ export function CanvasAiAssistModal({
                         value={optimizeHint}
                         onValueChange={setOptimizeHint}
                         isDisabled={planning || optimizing}
-                        placeholder="例：删掉镜头三、把镜头二改为夜景特写、再增加一个产品收尾镜头连到成片合成…"
+                        placeholder={hasPoster ? '例：标题改为白色，增加一条卖点文案…' : '例：把镜头二改为夜景特写…'}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && !e.shiftKey && optimizeHint.trim() && !planning && !optimizing) {
                             e.preventDefault();
@@ -752,7 +789,6 @@ export function CanvasAiAssistModal({
         files={lib}
         allowedKinds={['w', 'x']}
         excludeFolders={['图片', '排版', '选题']}
-        defaultFolder="洗稿"
         title="素材库"
         description="按文件夹目录浏览并选择素材库中的分镜表（.xlsx）或文稿（.docx）"
         onSelect={(file) => void handleImportLibText(file)}
@@ -763,7 +799,6 @@ export function CanvasAiAssistModal({
         onClose={() => setLibImgModalOpen(false)}
         files={lib}
         allowedKinds={['i']}
-        excludeFolders={['选题', '创意', '洗稿', '排版']}
         defaultFolder="图片"
         title="素材库"
         description="选择素材库「图片」目录中的图片作为视觉风格参考"

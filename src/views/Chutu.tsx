@@ -6,8 +6,8 @@ import { Icon } from '../icons';
 import { AiStreamBox } from '../motion';
 import { useToastMsg, mapSize, mapQuality } from '../lib/ui';
 
-// API 默认 gpt-image-2：按设置页当前图像供应商开放 1K / 2K / 4K 画幅。
-const AIHUBMIX_SIZES = ['自动', '1024×1024', '1536×1024', '1024×1536', '2048×2048', '2048×1152', '3840×2160', '2160×3840'];
+// 按设置页当前图像供应商开放 1K / 2K / 4K 画幅。
+const IMAGE_SIZES = ['自动', '1024×1024', '1536×1024', '1024×1536', '2048×2048', '2048×1152', '3840×2160', '2160×3840'];
 const QUALITIES = ['自动', '低', '中', '高'];
 
 export default function Chutu() {
@@ -120,6 +120,12 @@ export default function Chutu() {
 
   return (
     <div className="two-col">
+      <aside className="chutu-canvas-tip">
+        <Icon name="layers" size={18} />
+        <span>想精细调整画面？前往画布，分层拖动背景、Logo 和文案，精确设置位置。</span>
+        <Button size="sm" color="primary" variant="flat" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+          onPress={() => setView('huabu')}>前往画布</Button>
+      </aside>
       <div>
         <div className="panel">
           <div className="panel-head">
@@ -187,7 +193,7 @@ export default function Chutu() {
                   <span className="param-type">size</span>
                 </div>
                 <div className="chip-row">
-                  {AIHUBMIX_SIZES.map((s) => (
+                  {IMAGE_SIZES.map((s) => (
                     <span
                       key={s}
                       className={`chip ${s === chutu.size ? 'active' : ''}`}

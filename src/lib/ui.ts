@@ -10,7 +10,7 @@ const TOAST_CLASS_NAMES = {
   description: 'nmw-toast-desc',
 };
 
-const stableToast = (msg: string, color: ToastColor = 'success') => {
+export const notify = (msg: string, color: ToastColor = 'success') => {
   const len = (msg || '').length;
   const timeout = len > 42 ? 6500 : len > 24 ? 5000 : 3800;
   return addToast({
@@ -23,7 +23,7 @@ const stableToast = (msg: string, color: ToastColor = 'success') => {
 
 /** 统一 toast 出口（返回稳定函数引用，彻底避免放进 useEffect 依赖引发无限重渲染循环） */
 export function useToastMsg() {
-  return stableToast;
+  return notify;
 }
 
 /** 出图尺寸：'自动'→不传，其余 × 转 x。 */

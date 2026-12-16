@@ -456,8 +456,26 @@ pub fn save_stored(stored: &StoredSettings) -> Result<(), String> {
     Ok(())
 }
 
+// 部分早期配置只保存了模型或密钥。空字段不构成历史选择。
+fn selected_provider(stored: &StoredSettings, cap: CapId) -> Option<&str> {
+    if let Some(id) = stored.providers.get(&cap) {
+        return (!id.trim().is_empty()).then_some(id.as_str());
+    }
+    let legacy = cap.legacy_provider_id();
+    let has_value = |value: &String| !value.trim().is_empty();
+    (stored.keys.get(legacy).is_some_and(has_value)
+        || stored.suppliers.get(&cap).is_some_and(has_value))
+        .then_some(legacy)
+}
+
 fn all_providers(stored: &StoredSettings) -> Vec<ProviderRecord> {
+    // 内置目录仅用于解析旧配置。未引用的供应商不能成为新安装的可用配置。
     let mut map = builtin_provider_map();
+    map.retain(|id, p| {
+        stored.keys.get(&p.key_id).is_some_and(|key| !key.trim().is_empty())
+            || CapId::ALL.iter().any(|&cap| selected_provider(stored, cap) == Some(id.as_str()))
+            || stored.capability_configs.values().flatten().any(|c| &c.provider_id == id)
+    });
     for (id, rec) in &stored.provider_catalog {
         map.insert(id.clone(), rec.clone());
     }
@@ -523,28 +541,21 @@ fn is_key_configured(stored: &StoredSettings, key_id: &str) -> bool {
 }
 
 fn active_pair(stored: &StoredSettings, cap: CapId) -> (String, String) {
-    let mut provider_id = stored
-        .providers
-        .get(&cap)
-        .cloned()
-        .unwrap_or_else(|| cap.default_provider_id().to_string());
-    let mut model = stored
-        .suppliers
-        .get(&cap)
-        .cloned()
-        .unwrap_or_else(|| cap.default_model().to_string());
+    let Some(provider_id) = selected_provider(stored, cap) else {
+        return Default::default();
+    };
+    if provider_by_id(stored, provider_id).is_none() {
+        return Default::default();
+    }
+    let mut model = stored.suppliers.get(&cap).cloned()
+        .unwrap_or_else(|| cap.legacy_model().to_string());
 
     // 兼容旧版 codex-cli-image 模型 ID，统一归一为 codex-cli
     if provider_id == CODEX_CLI_PROVIDER_ID && model == "codex-cli-image" {
         model = CODEX_CLI_MODEL_ID.to_string();
     }
 
-    // 若之前选了本机 CLI 但当前机器未安装，或旧版配置指向已精简掉的内置项，自动回退到默认供应商
-    if provider_by_id(stored, &provider_id).is_none() {
-        provider_id = cap.default_provider_id().to_string();
-        model = cap.default_model().to_string();
-    }
-    (provider_id, model)
+    (provider_id.to_owned(), model)
 }
 
 fn cap_configs_for(
@@ -604,8 +615,11 @@ fn cap_configs_for(
         }
     }
 
-    // 补充所有内置与自定义中声明支持该能力的模型
+    // 旧目录中的供应商可支持多个槽位，不能因一个槽位选用就铺到其他槽位。
     for p in providers {
+        if !stored.provider_catalog.contains_key(&p.id) {
+            continue;
+        }
         if let Some(scope) = p.scope_cap {
             if scope != cap {
                 continue;
@@ -635,12 +649,10 @@ pub fn build_summary(stored: &StoredSettings) -> SettingsSummary {
 
     let provider_summaries: Vec<ProviderSummary> = providers
         .iter()
+        // 本机 CLI 仅作为独立的只读验证选项展示。
+        .filter(|p| !is_local_cli_provider(&p.id))
         .map(|p| {
-            let key_ok = if is_local_cli_provider(&p.id) {
-                true
-            } else {
-                is_key_configured(stored, &p.key_id)
-            };
+            let key_ok = is_key_configured(stored, &p.key_id);
             ProviderSummary {
                 id: p.id.clone(),
                 label: p.label.clone(),
@@ -664,11 +676,7 @@ pub fn build_summary(stored: &StoredSettings) -> SettingsSummary {
         let (active_pid, active_model) = active_pair(stored, cap);
         suppliers_out.insert(cap.as_str().to_string(), active_model.clone());
 
-        let active_provider = provider_map
-            .get(&active_pid)
-            .copied()
-            .or_else(|| provider_map.get(cap.default_provider_id()).copied());
-
+        let active_provider = provider_map.get(&active_pid).copied();
         let entries = cap_configs_for(stored, &providers, cap);
         let stamp = stored.verified.get(&cap);
 
@@ -751,7 +759,7 @@ pub fn build_summary(stored: &StoredSettings) -> SettingsSummary {
                 )
             } else {
                 (
-                    vec![active_model.clone()],
+                    Vec::new(),
                     HashMap::new(),
                     active_pid.clone(),
                     None,
@@ -1226,52 +1234,68 @@ mod tests {
 
     #[test]
     fn default_caps_are_clean_and_unconfigured() {
-        let stored = StoredSettings::default();
-        let summary = build_summary(&stored);
-        let find_cap = |cap: CapId| summary.caps.iter().find(|c| c.cap == cap).unwrap();
-        let provider_ids = |cap: CapId| -> Vec<&str> {
-            find_cap(cap)
-                .configurations
-                .iter()
-                .filter(|c| !is_local_cli_provider(&c.provider_id))
-                .map(|c| c.provider_id.as_str())
-                .collect()
-        };
+        assert_clean_settings(StoredSettings::default());
+    }
 
-        // 文字改写、图片识别、视频识别三个槽位均默认保留 DeepSeek / 智谱 / 通义千问 三家且均为未配置状态
-        for cap in [CapId::Text, CapId::VisionImg, CapId::VisionVideo] {
-            assert_eq!(provider_ids(cap), vec!["deepseek", "zhipu", "qwen"]);
-            assert!(!find_cap(cap).configured);
-        }
-        // 本机检测到的 CLI 全部锁定为不可编辑、不可移除
+    #[test]
+    fn missing_settings_fields_do_not_seed_models() {
+        assert_clean_settings(serde_json::from_str("{}").unwrap());
+        assert_clean_settings(serde_json::from_str(r#"{"rootDir":null,"keys":{}}"#).unwrap());
+    }
+
+    fn assert_clean_settings(stored: StoredSettings) {
+        assert!(stored.keys.is_empty() && stored.provider_catalog.is_empty());
+        assert!(stored.providers.is_empty() && stored.suppliers.is_empty());
+        assert!(stored.capability_configs.is_empty());
+        let summary = build_summary(&stored);
+        assert!(summary.providers.is_empty());
+        assert_eq!(summary.caps.len(), 5);
         for cap in CapId::ALL {
-            for cfg in &find_cap(cap).configurations {
-                if is_local_cli_provider(&cfg.provider_id) {
-                    assert!(!cfg.editable);
-                    assert!(!cfg.removable);
-                    assert!(cfg.configured);
-                }
+            let slot = summary.caps.iter().find(|c| c.cap == cap).unwrap();
+            assert!(slot.provider.is_empty() && slot.model.is_empty());
+            assert!(slot.models.is_empty() && summary.suppliers[cap.as_str()].is_empty());
+            assert!(!slot.configured && !slot.verified);
+            for cfg in &slot.configurations {
+                assert!(is_local_cli_provider(&cfg.provider_id));
+                assert!(!cfg.active && !cfg.verified && !cfg.editable && !cfg.removable);
+                assert!(cfg.configured);
             }
         }
-        assert_eq!(find_cap(CapId::Text).provider, "deepseek");
-        assert_eq!(find_cap(CapId::VisionImg).provider, "zhipu");
-        assert_eq!(find_cap(CapId::VisionVideo).provider, "qwen");
+    }
 
-        // 图片生成默认 SudoCode 且未配置
-        assert_eq!(find_cap(CapId::Image).provider, "sudocode");
-        assert_eq!(find_cap(CapId::Image).model, "gpt-image-2");
-        assert!(!find_cap(CapId::Image).configured);
+    #[test]
+    fn empty_legacy_values_do_not_activate_providers() {
+        let stored = serde_json::from_str(
+            r#"{"keys":{"deepseek":""},"suppliers":{"image":""},"providers":{"videoGen":""}}"#,
+        ).unwrap();
+        let summary = build_summary(&stored);
+        assert!(summary.providers.is_empty());
+        assert!(summary.caps.iter().all(|c| c.provider.is_empty() && c.model.is_empty()));
+    }
+
+    #[test]
+    fn legacy_selections_survive_without_seeding_other_slots() {
+        let stored = serde_json::from_str(
+            r#"{"providers":{"text":"deepseek"},"suppliers":{"image":"gpt-image-2"}}"#,
+        ).unwrap();
+        let summary = build_summary(&stored);
+        assert_eq!(summary.suppliers["text"], "deepseek-chat");
+        assert_eq!(summary.suppliers["image"], "gpt-image-2");
+        for slot in summary.caps {
+            match slot.cap {
+                CapId::Text => assert_eq!(slot.provider, "deepseek"),
+                CapId::Image => assert_eq!(slot.provider, "sudocode"),
+                _ => assert!(slot.configurations.iter().all(|c| is_local_cli_provider(&c.provider_id))),
+            }
+        }
+    }
+
+    #[test]
+    fn protocols_are_scoped_to_supported_capabilities() {
         assert!(ProviderProtocol::OpenaiResponses.supports_cap(CapId::Image));
         assert!(ProviderProtocol::AnthropicMessages.supports_cap(CapId::Image));
         assert!(ProviderProtocol::GeminiNative.supports_cap(CapId::Image));
 
-        // 视频生成默认火山方舟 Seedance 且未配置，协议矩阵互不串槽
-        assert_eq!(find_cap(CapId::VideoGen).provider, "volcengine");
-        assert_eq!(
-            find_cap(CapId::VideoGen).model,
-            "doubao-seedance-1-5-pro-251215"
-        );
-        assert!(!find_cap(CapId::VideoGen).configured);
         assert!(ProviderProtocol::VolcengineArkVideo.supports_cap(CapId::VideoGen));
         assert!(ProviderProtocol::OpenaiVideoGenerations.supports_cap(CapId::VideoGen));
         assert!(!ProviderProtocol::VolcengineArkVideo.supports_cap(CapId::Text));

@@ -6,7 +6,7 @@
 
 <p><strong>面向新媒体创作者与运营团队的跨平台原生桌面工作台（Rust + Tauri 2）</strong></p>
 
-<p><strong>营销日历 → 热点选题 → 借势 → 改写 → 提示词 → 多协议出图 → 新媒体排版 → 无限画布 AI 视频成片 → 本地素材库</strong></p>
+<p><strong>营销日历 → 热点选题 → 借势 → 改写 → 提示词 → 多协议出图 → 新媒体排版 → 无限画布海报拼装与视频成片 → 本地素材库</strong></p>
 
 <p>
   <a href="https://github.com/weiweidounai0131/AI-newmedia-workbench/releases/latest">
@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Platform-macOS%20(Apple%20Silicon)%20%7C%20Windows%20(x64)-111827?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%202-ea580c?style=flat-square&amp;logo=tauri&amp;logoColor=white" alt="Rust + Tauri 2" />
   <img src="https://img.shields.io/badge/UI-React%2018%20%2B%20HeroUI%20%2B%20Motion-7c3aed?style=flat-square&amp;logo=react&amp;logoColor=white" alt="React 18 + HeroUI + Motion" />
-  <a href="#v1x--v31-原生架构进化">
+  <a href="#v1x--v32-原生架构进化">
     <img src="https://img.shields.io/badge/Size-macOS%20~10%20MB%20%7C%20Win%20~5%20MB-159a58?style=flat-square" alt="安装包参考体积，macOS 约 10 MB，Windows 约 5 MB" />
   </a>
   <img src="https://img.shields.io/badge/Python-Zero%20Dependency-0f766e?style=flat-square" alt="Zero Python" />
@@ -24,7 +24,7 @@
 <p>
   <a href="#项目简介">✨ 项目简介</a> ·
   <a href="#界面预览">🖼️ 界面预览</a> ·
-  <a href="#v1x--v31-原生架构进化">⚡ 架构对比</a> ·
+  <a href="#v1x--v32-原生架构进化">⚡ 架构对比</a> ·
   <a href="#核心功能一览">🚀 核心功能</a> ·
   <a href="#ai-能力与多协议支持矩阵">🧠 AI 能力</a>
 </p>
@@ -41,7 +41,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/02-home-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/01-home-light.png" />
-  <img src="./docs/screenshots/01-home-light.png" alt="AI新媒体工作台 v3.1.0 首页仪表盘" width="100%" />
+  <img src="./docs/screenshots/01-home-light.png" alt="AI新媒体工作台 首页仪表盘" width="100%" />
 </picture>
 
 </div>
@@ -50,8 +50,9 @@
 
 ## 项目简介
 
-**AI新媒体工作台** 把营销节点、平台热榜、内容改写、配图生成、公众号排版、短视频制作和本地素材库管理放在同一个桌面应用里。**v3.1.0** 新增「无限画布」，可从改写后的分镜脚本接续制作首帧、视频、裁剪和成片。
+**AI新媒体工作台** 把营销节点、平台热榜、内容改写、配图生成、公众号排版、短视频制作和本地素材库管理放在同一个桌面应用里。**v3.2.0** 把海报排版带入「无限画布」。把背景、Logo 和标题分别连到「图片拼装」，就能在同一套版式上替换素材、制作系列封面，也能把成图接到视频节点作为首帧。
 
+- **苹果风手写开屏**　纯三次贝塞尔曲线逐笔写出渐变色 `welcome`，背景跟随深浅主题，笔迹淡出后平滑过渡到主界面。按 Esc 或双击可跳过。
 - **极致轻量化**　采用 Rust + Tauri 2，双平台安装包为 MB 级，仓库记录的参考体积较 v1.x 缩小 99% 以上。
 - **零外部运行时**　桌面端无需另装 Python 或 Playwright。平台主动搜索及部分链接解析通过 Rust CDP 复用本机 Chrome 或 Edge，视频抽帧、裁剪和合成使用本机 FFmpeg。
 - **全协议多模型自由切换**　五大能力槽位可独立配置供应商和模型，覆盖 OpenAI、Anthropic、Gemini 与视频生成协议，也可使用自动发现的本机 Codex CLI 或 Claude CLI。
@@ -63,7 +64,7 @@
 
 ## 界面预览
 
-**v3.1.0 最新实机界面截图**，使用演示数据。
+**10 张 Retina 实机截图**，使用演示数据。画布截图展示视频工作流，海报拼装操作见下方「无限画布」。
 
 <table>
   <tr>
@@ -80,7 +81,7 @@
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/09-huabu.png" alt="无限画布的六类节点、连线与视频预览" />
+      <img src="./docs/screenshots/09-huabu.png" alt="无限画布的视频工作流、连线与视频预览" />
       <br />
       <sub><strong>无限画布 · 从灵感到成片</strong><br />便签、AI 文本、AI 图片、AI 视频、视频裁剪与视频合成</sub>
     </td>
@@ -130,14 +131,14 @@
 
 ---
 
-## v1.x → v3.1 原生架构进化
+## v1.x → v3.2 原生架构进化
 
-| 对比维度 | v1.x（`v1-electron`） | v3.1.0（Rust + Tauri 2） |
+| 对比维度 | v1.x（`v1-electron`） | v3.2.0（Rust + Tauri 2） |
 | :--- | :--- | :--- |
 | **安装包体积** | 约 1.32 GB（包含应用和 Python 环境） | **macOS 约 10 MB / Windows 约 5 MB，体积缩减 99%+** |
 | **外部运行时** | 捆绑 Python、Playwright 和外部工具 | **零 Python、零 Playwright**，按功能复用本机浏览器和 FFmpeg |
 | **交互与 AI 响应** | 生成后一次性显示结果 | 借势、改写和 AI 排版等支持流式输出，侧边栏可折叠 |
-| **AI 视频与无限画布** | — | 六类节点、AI 搭流与原地优化、Wan 3.0 多图参考、FFmpeg 裁剪合成和一键执行 |
+| **AI 视频与无限画布** | — | 7 大节点、海报分层拼装、三模式 AI 搭流与原地优化、Wan 3.0 多图参考、FFmpeg 裁剪合成和跨页后台执行 |
 | **平台搜索与媒体解析** | 依赖外部采集与下载工具 | 纯 Rust CDP 搜索与登录态复用、抖音无水印视频及小红书图文下载、FFmpeg 抽帧 |
 | **公众号排版与营销日历** | — | 38 套主题、原生富文本「复制到公众号」、2026–2028 营销日历 |
 | **密钥存储** | 历史配置存储 | macOS 本地 AES-256-GCM 加密，配置文件权限 `0600`。Windows 优先使用系统凭据管理器。 |
@@ -185,6 +186,7 @@
 
 - **提示词生成**　从「借势表」「改写表」「素材库」或「本地导入」带入内容，生成可编辑的文字文案和 1–9 张配图提示词。「确认并出图」带入第一张提示词，其余保留在当前页面。
 - **出图**　按提示词生成图片，可添加一张参考图、选择尺寸和质量，并用「AI 优化」按修改意见重新生成。结果支持「下载」「存素材库」及「用于排版」。
+- **分层精修**　点击出图页顶部的「前往画布」，即可进入无限画布，分别排布背景、Logo 和文案。
 - **多协议与本机 CLI**　支持 OpenAI Images API 的生成与参考图编辑，可按接口响应回退到对话式生图，也可选 OpenAI Responses、Anthropic Messages、Google Gemini 或本机 Codex CLI。
 
 ### 7. 新媒体排版
@@ -195,12 +197,16 @@
 
 ### 8. 无限画布
 
-- **六类节点与本地保存**　从侧边栏「画布」进入。手动添加「便签」「AI 文本」「AI 图片」「AI 视频」「视频裁剪」「视频合成」，拖拽连线并在本机保存多份画布。顶栏「⋯」菜单提供重命名、JSON 导入与导出、删除。
-- **AI 搭流**　结合脚本或大纲、参考图片或视频和创作要求，提炼画风，盘点人物、场景、道具等数字资产，并按源脚本逐镜组织定妆图、首帧与分镜视频。可选择「新建画布」或「追加到当前画布」。
+- **7 大节点**　从空白画布开始，像在 ComfyUI 中一样拖拽连线，组合「便签」「AI 文本」「AI 图片」「图片拼装（`compose`）」「AI 视频」「视频裁剪」「视频合成」。可在本机保存多份画布，顶栏「⋯」菜单支持重命名、JSON 导入与导出、删除。
+- **AI 搭流**　可选「自动判断」「短视频」「海报拼装」，新建画布或追加到当前画布。描述海报主题、画幅和素材，AI 会为单张海报或系列封面拆分图层，推荐初始坐标，每张封面对应一个拼装节点。短视频模式结合脚本与参考素材提炼画风，整理人物、场景和道具，逐镜组织定妆图、首帧与分镜视频。
+- **Figma 式排版画板**　把背景、Logo、主副标题分别接入「图片拼装」，点击预览图或空白预览框即可展开画板。拖动、缩放和旋转时可查看悬浮坐标 HUD，借助画布和图层的边缘、中心参考线智能吸附。放大舞台检查细节，或在右栏切换 `px` / `%` 精确输入位置和尺寸。
+- **PS 风格图层栈**　按住带图片缩略图或 T 字标的卡片上下拖动即可改层序。眼睛和锁头控制显隐与锁定。选中图片可一键铺满底图，或按纯色容差快速去背。文字可调字体、字重、行距、字距、描边、阴影和圆角底色。
+- **复用版式**　上游节点换图或改文案后保留原图层的位置与样式。完成排版后可导出高清 PNG、存素材库，或连入下游节点用作参考图或视频首帧。
 - **AI 优化当前画布**　用自然语言原地增删改节点和连线。保留原 ID 的节点可沿用已生成的文本、图片、视频及裁剪或合成结果。
-- **Wan 3.0 多图直链传递**　使用内置 Orbis AI 通道时，视频节点从上游获取首帧及关联定妆图，可补充公网参考图。每次最多提交 **10 张参考图（含首帧）**。待转换的本地图会按需压缩并传至第三方临时图床，再以公网直链随 `input_images` 提交。节点支持 2–15 秒、比例、分辨率和音频开关。
+- **Wan 3.0 多图直链传递**　自行配置 Orbis AI 通道后，视频节点从上游获取首帧及关联定妆图，可补充公网参考图。每次最多提交 **10 张参考图（含首帧）**。待转换的本地图会按需压缩并传至第三方临时图床，再以公网直链随 `input_images` 提交。节点支持 2–15 秒、比例、分辨率和音频开关。
 - **视频裁剪与成片**　「视频裁剪」用 FFmpeg 按起止秒数保留片段，也可输入文字要求，在需要判断画面时抽帧交由视频识别模型。「视频合成」节点默认名为「完整成片合成」，标记为「最终出口」，支持镜头调序、移除、硬切或淡入淡出，并可画布内播放及「导出 MP4」。
-- **一键执行**　按连线依赖顺序逐个运行待处理节点，复用已有结果并显示当前步骤。可点击「停止」结束本次顺序执行。
+- **一键执行**　按连线依赖顺序逐个运行待处理节点，复用已有结果并显示当前步骤。切换到其他页面时，单节点任务和工作流继续在后台运行。返回画布即可查看最新进度和结果，也可点击「停止」中止后续步骤。
+- **自动保存与图片独立存储**　编辑自动保存，节点产出后立即保存。桌面端将新生成或上传的图片和拼装结果独立保存到 `canvas_assets/`，画布 JSON 只需记录本地路径，仍兼容旧画布内嵌的图片。跨设备迁移时请同时保留图片文件并检查路径。
 
 ### 9. 本地素材库
 
@@ -211,7 +217,7 @@
 
 ## AI 能力与多协议支持矩阵
 
-在「设置 → AI模型设置」中独立配置 **五大能力槽位**。可选择供应商模板或自定义 API 根地址，获取模型列表、手填模型 ID 并验证连接。实际可用能力取决于供应商接口与所选模型。
+全新安装零预置模型，首次打开时五项能力均未配置。已有用户保留原有设置。可在「设置 → AI模型设置」中独立配置 **五大能力槽位**。按需添加供应商、填写 API 根地址，获取模型列表、手填模型 ID 并验证连接。实际可用能力取决于供应商接口与所选模型。
 
 | 能力槽位 | OpenAI Chat Completions | OpenAI Responses | Anthropic Messages | Google Gemini | 本机 Codex CLI | 本机 Claude CLI | 视频生成协议 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -221,7 +227,7 @@
 | **图片生成** | ✓（含 Images API 与对话回退） | ✓ | ✓ | ✓ | ✓ | — | — |
 | **视频生成** | — | — | — | — | — | — | Orbis AI 异步任务（Wan 3.0）、火山方舟原生视频协议（Seedance）、即梦 / 通用视频中转 |
 
-- **本机 CLI**　检测到 Codex CLI 或 Claude CLI 时，会在适用槽位列出本机配置。点击「验证」后发起实时连通性测试，通过后标记为「已验证」。
+- **本机 CLI**　检测到 Codex CLI 或 Claude CLI 时，会在适用槽位列出本机选项，默认未验证。点击「验证」后发起实时连通性测试，通过后标记为「已验证」。
 - **智能网络代理分流**　远端 AI 请求由 Rust 代理发出，可读取环境变量与系统代理配置。本机回环 AI 网关与本地 CDP 连接直连，抖音和小红书下载器的 HTTP 请求独立直连。
 - **本机环境与目录**　首次启动引导检测浏览器、FFmpeg 和 AI CLI，可按需选择「素材库根目录」及「改写素材缓存目录」。也可通过「设置」管理平台登录状态与各目录。
 
@@ -229,12 +235,12 @@
 
 ## 下载与安装
 
-当前代码版本为 **v3.1.1**。在发布页按系统和架构选择安装包，以下文件名来自仓库 CI 的打包规则。 [GitHub Releases](https://github.com/weiweidounai0131/AI-newmedia-workbench/releases/latest)
+当前代码版本为 **v3.2.0**。在发布页按系统和架构选择安装包，以下文件名来自仓库 CI 的打包规则。 [GitHub Releases](https://github.com/weiweidounai0131/AI-newmedia-workbench/releases/latest)
 
 | 平台 | 安装包文件 | 说明 |
 | :--- | :--- | :--- |
-| **macOS 11+（Apple Silicon）** | `AI-newmedia-workbench_3.1.1_aarch64.dmg` | 打开镜像，将应用拖入「应用程序」。 [首次安装必看说明](./src-tauri/resources/首次安装必看说明.txt) |
-| **Windows（x64）** | `AI-newmedia-workbench_3.1.1_x64-setup.exe` | 运行 NSIS 安装向导，按当前用户安装。 |
+| **macOS 11+（Apple Silicon）** | `AI-newmedia-workbench_3.2.0_aarch64.dmg` | 打开镜像，将应用拖入「应用程序」。 [首次安装必看说明](./src-tauri/resources/首次安装必看说明.txt) |
+| **Windows（x64）** | `AI-newmedia-workbench_3.2.0_x64-setup.exe` | 运行 NSIS 安装向导，按当前用户安装。 |
 
 ### 安装注意事项
 
@@ -290,8 +296,11 @@ npm run tauri:build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ├── src/
 │   ├── App.tsx                           # 导航、工作区切换与更新检查
 │   ├── views/                            # 首页、日历、内容、画布、素材库与设置
-│   │   └── Huabu.tsx                     # 节点画布、连线与一键执行
+│   │   └── Huabu.tsx                     # 节点画布、连线与排版入口
+│   ├── store/canvasRuntime.ts             # 跨页工作流执行与自动保存
+│   ├── lib/canvasCompose.ts               # 图层排版和高清合成
 │   ├── components/
+│   │   ├── CanvasComposeEditorModal.tsx  # 拖拽画板与图层栈
 │   │   ├── CanvasAiAssistModal.tsx        # AI 搭流与现有画布优化
 │   │   ├── ImportModals.tsx              # 选题表和记录导入、素材库目录树
 │   │   ├── FirstRunWizard.tsx            # 本机环境与目录引导
@@ -338,6 +347,7 @@ npm run tauri:build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 | **HeroUI** | [heroui-inc/heroui](https://github.com/heroui-inc/heroui) | React 界面组件 |
 | **Motion** | [motiondivision/motion](https://github.com/motiondivision/motion) · [Magnetic Filings](https://motion.dev/examples/react-magnetic-filings) | 界面弹簧动效及首页磁感微指针的交互参考 |
 | **React / Vite / Tailwind CSS** | [React](https://github.com/facebook/react) · [Vite](https://github.com/vitejs/vite) · [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) | 前端渲染、构建与样式 |
+| **Konva / react-konva** | [Konva](https://github.com/konvajs/konva) · [react-konva](https://github.com/konvajs/react-konva) | 图片拼装的交互舞台、图层变换与高清渲染 |
 | **React Flow（`@xyflow/react`）** | [xyflow/xyflow](https://github.com/xyflow/xyflow) | 无限画布的节点、连线、视图与交互 |
 
 ### Rust 核心生态依赖

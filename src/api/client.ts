@@ -144,7 +144,10 @@ export interface VideoStatusResp {
   error?: string;
 }
 
+export type WorkflowMode = 'auto' | 'video' | 'poster';
+
 export interface CanvasAiPlanReq {
+  workflowMode?: WorkflowMode;
   instruction: string;
   texts?: { title: string; content: string }[];
   images?: { name: string; dataUrl: string }[];
@@ -222,7 +225,7 @@ export const api = {
     if (!isTauriRuntime()) {
       return {
         ok: true,
-        appVersion: '3.1.1 (Web 预览)',
+        appVersion: '3.2.0 (Web 预览)',
         os: 'browser',
         arch: 'web',
         dataDir: '浏览器预览模式',
@@ -249,7 +252,20 @@ export const api = {
   },
 
   // ---- 四能力 AI 设置与安全存储 ----
-  getSettings: () => tauriInvoke<SettingsSummary>('get_settings'),
+  getSettings: async (): Promise<SettingsSummary> => {
+    if (isTauriRuntime()) return tauriInvoke<SettingsSummary>('get_settings');
+    const labels: Record<CapId, string> = {
+      text: '文字改写', visionImg: '图片识别', visionVideo: '视频识别', image: '图片生成', videoGen: '视频生成',
+    };
+    const caps = (Object.keys(labels) as CapId[]).map(cap => ({
+      cap, label: labels[cap], locked: false, provider: '', providerLabel: '', model: '',
+      alternatives: [], models: [], configurations: [], configured: false, verified: false,
+    }));
+    return {
+      rootDir: null, xhsDownloadDir: null, providers: [], caps,
+      suppliers: Object.fromEntries(caps.map(({ cap }) => [cap, ''])),
+    };
+  },
 
   setKey: async (cap: CapId, key: string) => {
     const current = await tauriInvoke<SettingsSummary>('get_settings');
@@ -466,7 +482,7 @@ export const api = {
 
   checkForUpdates: async (): Promise<CheckUpdateResp> => {
     if (!isTauriRuntime()) {
-      return { ok: false, available: false, currentVersion: '3.1.1', reason: 'not-packaged' };
+      return { ok: false, available: false, currentVersion: '3.2.0', reason: 'not-packaged' };
     }
     return tauriInvoke<CheckUpdateResp>('check_for_updates');
   },
@@ -553,11 +569,13 @@ export const api = {
 
   /** 系统原生「另存为」导出图片 */
   saveImageFile: async (defaultName: string, b64OrDataUrl: string): Promise<string | null> => {
-    const cleanName = /\.(png|jpe?g|webp)$/i.test(defaultName) ? defaultName : `${defaultName}.png`;
+    const ext = /^data:image\/jpe?g;/i.test(b64OrDataUrl) ? 'jpg'
+      : /^data:image\/webp;/i.test(b64OrDataUrl) ? 'webp' : 'png';
+    const cleanName = defaultName.replace(/\.(png|jpe?g|webp)$/i, '') + '.' + ext;
     const filePath = await save({
       title: '保存图片',
       defaultPath: cleanName,
-      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+      filters: [{ name: ext.toUpperCase() + ' 图片', extensions: [ext] }],
     });
     if (!filePath) return null;
     await tauriInvoke('save_image_base64', { path: filePath, data: b64OrDataUrl });
@@ -648,6 +666,14 @@ export const api = {
   // ---- 轻量级 AI 无限画布（本地多画布持久化 + 文本/生图/Seedance&即梦视频生成） ----
   canvasList: (): Promise<CanvasSummary[]> => tauriInvoke('canvas_list'),
   canvasLoad: (id: string): Promise<CanvasDocument> => tauriInvoke('canvas_load', { id }),
+  canvasSaveAsset: async (args: { dataUrl: string; ext?: string; prefix?: string }): Promise<{
+    localPath: string; fileName: string; sizeBytes: number; dataUrl?: string;
+  }> => {
+    if (isTauriRuntime()) return tauriInvoke('canvas_save_asset', args);
+    const { dataUrl, prefix = 'compose', ext = dataUrl.split(/[;/]/)[1] } = args;
+    return { localPath: '', fileName: `${prefix}_${Date.now()}.${ext}`,
+      sizeBytes: atob(dataUrl.split(',')[1]).length, dataUrl };
+  },
   canvasSave: (doc: CanvasDocument): Promise<CanvasSummary> => tauriInvoke('canvas_save', { doc }),
   canvasDelete: (id: string): Promise<void> => tauriInvoke('canvas_delete', { id }),
   canvasRunText: (req: { prompt: string; upstreamTexts?: string[]; systemHint?: string }): Promise<{ text: string; model: string }> =>
@@ -675,6 +701,10 @@ export const api = {
       resolution?: string;
       generateAudio?: boolean;
       transition?: string;
+      composePreset?: string;
+      composeWidth?: number;
+      composeHeight?: number;
+      composeLayerCount?: number;
       hasMedia?: boolean;
     }[];
     edges: { source: string; target: string }[];
