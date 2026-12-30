@@ -35,7 +35,7 @@ aes-gcm = "0.10"
 scrypt = "0.11"
 rand = "0.8"
 rust_xlsxwriter = "0.79"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 once_cell = "1"
 url = "2"
 
